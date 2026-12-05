@@ -120,6 +120,58 @@ class RecapRepositoryTest {
     }
 
     @Test
+    fun listeningDaysUseLocalDatesAndIgnoreZeroDurationEvents() = runBlocking {
+        play(1, 10, at(2026, 1, 1, 1), 60)
+        play(1, 10, at(2026, 1, 1, 17), 90)
+        play(1, 10, at(2026, 1, 2, 1), 20)
+        play(1, 10, at(2026, 1, 3, 1), 0, skipped = true)
+        play(1, 10, at(2026, 1, 4, 1), 45)
+
+        val stats = repository.compute(2026, zone)
+
+        assertEquals(3, stats.dailyMs.size)
+        assertEquals(2, stats.longestStreak)
+        assertEquals(LocalDate.of(2026, 1, 1), stats.busiestDay?.key)
+        assertEquals(150L * 60_000, stats.busiestDay?.value)
+    }
+
+    @Test
+    fun trackStoriesUseCountedPlaysAndMeasureGapsBetweenConsecutivePlays() = runBlocking {
+        play(4, 10, at(2025, 12, 31, 23), 180)
+        play(9, 10, at(2026, 1, 1, 0), 0, skipped = true)
+        play(1, 10, at(2026, 1, 1, 1), 15)
+        play(2, 20, at(2026, 1, 2, 10), 30)
+        play(1, 10, at(2026, 2, 1, 1), 15)
+        play(1, 10, at(2026, 3, 1, 1), 15)
+        play(2, 20, at(2026, 5, 2, 10), 30)
+        play(3, 30, at(2026, 12, 31, 23), 2)
+        play(4, 10, at(2027, 1, 1, 0), 180)
+
+        val stories = repository.compute(2026, zone).trackStories
+
+        assertEquals(1L, stories.first?.play?.trackId)
+        assertEquals(LocalDate.of(2026, 1, 1), stories.first?.date)
+        assertEquals(3L, stories.last?.play?.trackId)
+        assertEquals(1L, stories.recurring?.play?.trackId)
+        assertEquals(setOf(1, 2, 3), stories.recurringMonths)
+        assertEquals(2L, stories.comeback?.play?.trackId)
+        assertEquals(LocalDate.of(2026, 1, 2), stories.comebackAfter)
+        assertEquals(120L, stories.comebackDays)
+    }
+
+    @Test
+    fun aSingleCountedPlayDoesNotCreateRepeatOrTimelineStories() = runBlocking {
+        play(1, 10, at(2026, 1, 1, 1), 20)
+
+        val stories = repository.compute(2026, zone).trackStories
+
+        assertEquals(1L, stories.first?.play?.trackId)
+        assertNull(stories.last)
+        assertNull(stories.recurring)
+        assertNull(stories.comeback)
+    }
+
+    @Test
     fun emptyHistoryProducesEmptyRecap() = runBlocking {
         val stats = repository.compute(2026, zone)
 

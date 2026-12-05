@@ -1,5 +1,16 @@
 package com.savoo.scclient
 
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.savoo.scclient.auth.TokenStore
+import com.savoo.scclient.data.repository.TrackRepository
+import com.savoo.scclient.resources.*
+import org.jetbrains.compose.resources.stringResource
+import kotlinx.coroutines.CancellationException
 import com.savoo.scclient.ui.components.LocalLiquidGlass
 import com.savoo.scclient.ui.components.LocalDockBackground
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -45,6 +56,8 @@ import org.koin.compose.koinInject
 
 @Composable
 fun ResonaApp(deepLinkTarget: DeepLinkTarget = DeepLinkTarget.None, deepLinkKey: Int = 0) {
+    val tokenStore = koinInject<TokenStore>()
+    val trackRepository = koinInject<TrackRepository>()
     val settingsRepository = koinInject<SettingsRepository>()
     val playerController = koinInject<PlayerController>()
     val dataDomeChallenge = koinInject<DataDomeChallenge>()
@@ -128,7 +141,35 @@ fun ResonaApp(deepLinkTarget: DeepLinkTarget = DeepLinkTarget.None, deepLinkKey:
                                 scope.launch { settingsRepository.setOnboardingCompleted(true) }
                             },
                         )
-                        else -> RootScreen(initialDeepLink = deepLinkTarget, deepLinkKey = deepLinkKey)
+                        else -> {
+                            RootScreen(initialDeepLink = deepLinkTarget, deepLinkKey = deepLinkKey)
+                            val lifecycle = LocalLifecycleOwner.current.lifecycle
+                            LaunchedEffect(lifecycle) {
+                                lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                                    if (tokenStore.isLoggedIn.value) {
+                                        try {
+                                            trackRepository.getMe()
+                                        } catch (cancelled: CancellationException) {
+                                            throw cancelled
+                                        } catch (_: Exception) {
+                                        }
+                                    }
+                                }
+                            }
+                            val sessionExpired by tokenStore.sessionExpired.collectAsState()
+                            if (sessionExpired) {
+                                AlertDialog(
+                                    onDismissRequest = tokenStore::acknowledgeSessionExpiry,
+                                    title = { Text(stringResource(Res.string.session_expired_title)) },
+                                    text = { Text(stringResource(Res.string.session_expired_message)) },
+                                    confirmButton = {
+                                        TextButton(onClick = tokenStore::acknowledgeSessionExpiry) {
+                                            Text(stringResource(Res.string.track_dialog_ok))
+                                        }
+                                    },
+                                )
+                            }
+                        }
                     }
                     val challenge by dataDomeChallenge.pending.collectAsState()
                     challenge?.let { pending ->

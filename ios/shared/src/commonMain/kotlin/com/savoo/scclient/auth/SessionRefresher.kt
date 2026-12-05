@@ -4,6 +4,7 @@ import com.savoo.scclient.data.model.TokenResponse
 import com.savoo.scclient.data.remote.BROWSER_USER_AGENT
 import com.savoo.scclient.data.remote.soundCloudHydration
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -21,15 +22,25 @@ class SessionRefresher(
     private var lastFailedToken: String? = null
     private var lastFailedAt = 0L
 
-    suspend fun refresh(rejectedToken: String, clientId: String): String? = withContext(Dispatchers.IO) {
+    suspend fun refresh(
+        rejectedToken: String,
+        clientId: String,
+        accountRejected: Boolean = false,
+    ): String? = withContext(Dispatchers.IO) {
         mutex.withLock {
             val current = tokenStore.accessToken ?: return@withLock null
             if (current != rejectedToken) return@withLock current
             val now = com.savoo.scclient.compat.currentTimeMillis()
             if (lastFailedToken == current && now - lastFailedAt < 30000L) return@withLock null
-            val refreshed = runCatching {
-                runCatching { refreshOAuth(clientId, rejectedToken) }.getOrNull()
-                    ?: refreshWebSession(clientId, rejectedToken)
+            val oauth = attempt { refreshOAuth(clientId, rejectedToken) }
+            val refreshed = oauth.getOrNull() ?: attempt {
+                refreshWebSession(clientId, rejectedToken).also { token ->
+                    if (token == null && oauth.isSuccess &&
+                        (accountRejected || verifyAccount(clientId, rejectedToken) == 401)
+                    ) {
+                        tokenStore.expireIfCurrent(rejectedToken)
+                    }
+                }
             }.getOrNull()
             if (refreshed == null) {
                 lastFailedToken = current
@@ -52,14 +63,25 @@ class SessionRefresher(
                 .build())
             .build()
         return client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return@use null
-            val json = JSONObject(response.body?.string() ?: return@use null)
-            val access = json.optString("access_token").takeIf { it.isNotBlank() } ?: return@use null
-            if (tokenStore.accessToken != rejectedToken) return@use tokenStore.accessToken
-            tokenStore.save(TokenResponse(access,
-                json.optString("refresh_token").takeIf { it.isNotBlank() } ?: refreshToken,
-                json.optLong("expires_in"), json.optString("scope")))
-            access
+            val body = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                if (response.code == 400 && JSONObject(body).optString("error") == "invalid_grant") {
+                    return@use null
+                }
+                error("OAuth refresh failed: ${response.code}")
+            }
+            val json = JSONObject(body)
+            val access = json.optString("access_token").takeIf { it.isNotBlank() && it != "null" }
+                ?: error("Missing access token")
+            tokenStore.saveRefreshedSession(
+                rejectedToken,
+                TokenResponse(
+                    access,
+                    json.optString("refresh_token").takeIf { it.isNotBlank() && it != "null" } ?: refreshToken,
+                    json.optLong("expires_in"),
+                    json.optString("scope"),
+                ),
+            )
         }
     }
 
@@ -71,24 +93,44 @@ class SessionRefresher(
             .header("Cache-Control", "no-cache")
             .build()
         return client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return@use null
-            val html = response.body?.string() ?: return@use null
-            val token = sessionToken(html) ?: return@use null
-            if (token == tokenStore.accessToken) return@use null
-            val verification = Request.Builder()
-                .url("https://api-v2.soundcloud.com/me?client_id=$clientId")
-                .header("User-Agent", BROWSER_USER_AGENT)
-                .header("Authorization", "OAuth $token")
-                .build()
-            val valid = client.newCall(verification).execute().use {
-                it.isSuccessful && JSONObject(it.body?.string().orEmpty()).optLong("id") > 0
-            }
-            if (!valid) return@use null
-            if (tokenStore.accessToken != rejectedToken) return@use tokenStore.accessToken
-            response.header("Set-Cookie")?.let { tokenStore.replaceCookie(it.substringBefore(';')) }
-            tokenStore.saveWebToken(token)
-            token
+            check(response.isSuccessful || response.code == 401)
+            if (response.code == 401) return@use null
+            val html = response.body?.string() ?: error("Missing session page")
+            val updatedCookies = response.headerValues("Set-Cookie").map { it.substringBefore(';') }
+            val token = updatedCookies.firstOrNull { it.startsWith("oauth_token=") }
+                ?.substringAfter('=')?.takeIf { it.isNotBlank() && it != rejectedToken }
+                ?: sessionToken(html)
+                ?: return@use null
+            if (token == rejectedToken) return@use null
+            val status = verifyAccount(clientId, token)
+            if (status == 401) return@use null
+            check(status in 200..299)
+            val refresh = updatedCookies.firstOrNull { it.startsWith("oauth_refresh_token=") }
+                ?.substringAfter('=')?.takeIf { it.isNotBlank() } ?: tokenStore.refreshToken
+            tokenStore.saveRefreshedSession(rejectedToken, TokenResponse(token, refresh, 0, null), updatedCookies)
         }
+    }
+
+    private fun verifyAccount(clientId: String, token: String): Int {
+        val request = Request.Builder()
+            .url("https://api-v2.soundcloud.com/me?client_id=$clientId")
+            .header("User-Agent", BROWSER_USER_AGENT)
+            .header("Authorization", "OAuth $token")
+            .build()
+        return client.newCall(request).execute().use { response ->
+            if (response.isSuccessful) {
+                check(JSONObject(response.body?.string().orEmpty()).optLong("id") > 0)
+            }
+            response.code
+        }
+    }
+
+    private inline fun <T> attempt(block: () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        Result.failure(failure)
     }
 
     private fun sessionToken(html: String): String? {

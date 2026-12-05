@@ -36,7 +36,19 @@ class WebViewTokenCapture(
     var currentCookies: String? = null
         private set
 
-    fun cookiesFromManager(): String? = CookieManager.getInstance().getCookie("soundcloud.com")
+    fun cookiesFromManager(): String? {
+        val manager = CookieManager.getInstance()
+        val primary = manager.getCookie("https://soundcloud.com/")
+        val refresh = manager.getCookie("https://m.soundcloud.com/").orEmpty().split(';')
+            .map(String::trim)
+            .firstOrNull { it.startsWith("oauth_refresh_token=") && it.substringAfter('=').isNotBlank() }
+        val hasRefresh = primary.orEmpty().split(';').any { it.trim().startsWith("oauth_refresh_token=") }
+        return if (!hasRefresh && refresh != null) {
+            listOfNotNull(primary?.takeIf { it.isNotBlank() }, refresh).joinToString("; ")
+        } else {
+            primary
+        }
+    }
 
     fun newClient(): WebViewClient = object : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {

@@ -35,6 +35,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -125,7 +126,13 @@ fun RecapBackdrop(accent: Color, slide: Int, modifier: Modifier = Modifier) {
     val glow = lerp(accent, Color.White, 0.12f)
 
     Canvas(modifier.fillMaxSize()) {
-        drawRect(base)
+        drawRect(
+            Brush.radialGradient(
+                colors = listOf(lerp(accent, Color.Black, 0.52f), base, Color.Black),
+                center = Offset(size.width * 0.5f, size.height * 0.38f),
+                radius = size.height * 0.78f,
+            ),
+        )
         blobs.forEachIndexed { index, blob ->
             val side = size.minDimension * blob.scale * (1f + 0.06f * sin(shift * 1.7f + index))
             val center = Offset(
@@ -147,12 +154,48 @@ fun RecapBackdrop(accent: Color, slide: Int, modifier: Modifier = Modifier) {
             }
         }
         drawRect(
+            Brush.radialGradient(
+                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f)),
+                center = center,
+                radius = size.height * 0.67f,
+            ),
+        )
+        drawRect(
             Brush.verticalGradient(
                 0f to Color.Black.copy(alpha = 0.25f),
                 0.35f to Color.Transparent,
                 1f to Color.Black.copy(alpha = 0.55f),
             )
         )
+    }
+}
+
+@Composable
+fun RecapOrbit(accent: Color, modifier: Modifier = Modifier) {
+    val reveal = rememberReveal(80)
+    val transition = rememberInfiniteTransition(label = "recapOrbit")
+    val rotation by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(18_000, easing = LinearEasing)),
+        label = "recapOrbitRotation",
+    )
+    Canvas(modifier.revealed(reveal, offset = 0.dp, fromScale = 0.65f)) {
+        val orbitColor = lerp(accent, Color.White, 0.5f)
+        for (index in 0..2) {
+            val diameter = size.minDimension * (0.82f + index * 0.075f)
+            val arcSize = Size(diameter, diameter)
+            val topLeft = Offset(center.x - diameter / 2f, center.y - diameter / 2f)
+            drawArc(
+                color = orbitColor.copy(alpha = 0.55f - index * 0.12f),
+                startAngle = rotation * if (index == 1) -1f else 1f,
+                sweepAngle = 220f + index * 22f,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = Stroke(width = 1.dp.toPx()),
+            )
+        }
     }
 }
 

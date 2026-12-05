@@ -65,7 +65,7 @@ class Call internal constructor(private val owner: OkHttpClient, private val req
         Response(
             code = response.status.value,
             message = response.status.description,
-            headers = response.headers.entries().associate { it.key.lowercase() to it.value.firstOrNull().orEmpty() },
+            headers = response.headers.entries().associate { it.key.lowercase() to it.value },
             body = ResponseBody(response.readRawBytes(), response.headers["Content-Type"]),
             request = request,
         )
@@ -124,12 +124,13 @@ fun String.toRequestBody(contentType: String = "application/json; charset=utf-8"
 class Response internal constructor(
     val code: Int,
     val message: String,
-    private val headers: Map<String, String>,
+    private val headers: Map<String, List<String>>,
     val body: ResponseBody?,
     val request: Request,
 ) : AutoCloseable {
     val isSuccessful: Boolean get() = code in 200..299
-    fun header(name: String): String? = headers[name.lowercase()]
+    fun header(name: String): String? = headerValues(name).firstOrNull()
+    fun headerValues(name: String): List<String> = headers[name.lowercase()].orEmpty()
     fun peekBody(byteCount: Long): ResponseBody = body ?: ResponseBody(ByteArray(0), null)
     override fun close() = Unit
 }

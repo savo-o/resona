@@ -6,6 +6,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -33,6 +34,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -79,6 +81,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import com.savoo.scclient.resources.*
+import com.savoo.scclient.data.repository.DatedRecapTrack
 import com.savoo.scclient.data.repository.ListenerTime
 import com.savoo.scclient.data.repository.RecapStats
 import com.savoo.scclient.ui.components.captureInto
@@ -89,7 +92,7 @@ import com.savoo.scclient.ui.components.shareImage
 import kotlinx.coroutines.launch
 import com.savoo.scclient.compat.Locale
 
-enum class RecapSlide { INTRO, MINUTES, TOP_ARTIST, TOP_TRACKS, GENRES, RHYTHM, DISCOVERY, SKIPPED, SUMMARY }
+enum class RecapSlide { INTRO, MINUTES, TOP_ARTIST, TOP_TRACKS, GENRES, RHYTHM, DISCOVERY, SKIPPED, SUMMARY, LISTENING_DAYS, STREAK, BUSIEST_DAY, RECURRING_TRACK, COMEBACK, FIRST_AND_LAST }
 
 private const val SLIDE_MS = 7_000
 
@@ -103,17 +106,26 @@ private val fallbackAccents = listOf(
     Color(0xFFE040FB),
     Color(0xFFFF5252),
     Color(0xFF00B8D4),
+    Color(0xFF3A86FF),
+    Color(0xFFDB6BFF),
+    Color(0xFFFF845C),
 )
 
 fun RecapStats.slides(): List<RecapSlide> = buildList {
     add(RecapSlide.INTRO)
     add(RecapSlide.MINUTES)
+    if (dailyMs.isNotEmpty()) add(RecapSlide.LISTENING_DAYS)
+    if (longestStreak > 1) add(RecapSlide.STREAK)
+    if (dailyMs.size > 1) add(RecapSlide.BUSIEST_DAY)
     if (topArtists.isNotEmpty()) add(RecapSlide.TOP_ARTIST)
     if (topTracks.isNotEmpty()) add(RecapSlide.TOP_TRACKS)
+    if (trackStories.recurring != null) add(RecapSlide.RECURRING_TRACK)
+    if (trackStories.comeback != null && trackStories.comebackAfter != null) add(RecapSlide.COMEBACK)
     if (topGenres.isNotEmpty()) add(RecapSlide.GENRES)
     if (listenerTime != null) add(RecapSlide.RHYTHM)
     if (discoveries.isNotEmpty()) add(RecapSlide.DISCOVERY)
     if (mostSkipped.isNotEmpty()) add(RecapSlide.SKIPPED)
+    if (trackStories.first != null && trackStories.last != null) add(RecapSlide.FIRST_AND_LAST)
     add(RecapSlide.SUMMARY)
 }
 
@@ -133,7 +145,7 @@ fun RecapStoriesDialog(stats: RecapStats, onDismiss: () -> Unit) {
 @Composable
 fun RecapStories(stats: RecapStats, onClose: () -> Unit) {
     val slides = remember(stats) { stats.slides() }
-    var current by rememberSaveable { mutableIntStateOf(0) }
+    var current by rememberSaveable(stats.year, slides.size) { mutableIntStateOf(0) }
     var paused by remember { mutableStateOf(false) }
     var forward by remember { mutableStateOf(true) }
     val progress = remember(current) { Animatable(0f) }
@@ -145,9 +157,15 @@ fun RecapStories(stats: RecapStats, onClose: () -> Unit) {
         current = target
     }
 
+    val slide = slides[current]
+    val duration = when (slide) {
+        RecapSlide.INTRO -> 8_000
+        RecapSlide.FIRST_AND_LAST -> 9_000
+        else -> SLIDE_MS
+    }
     LaunchedEffect(progress, paused) {
         if (paused) return@LaunchedEffect
-        val remaining = ((1f - progress.value) * SLIDE_MS).toInt()
+        val remaining = ((1f - progress.value) * duration).toInt()
         progress.animateTo(1f, tween(remaining, easing = LinearEasing))
         if (current < slides.lastIndex) goTo(current + 1)
     }
@@ -156,13 +174,20 @@ fun RecapStories(stats: RecapStats, onClose: () -> Unit) {
     val topArtistColor = rememberArtworkColor(stats.topArtists.firstOrNull()?.artworkUrl)
     val discoveryColor = rememberArtworkColor(stats.discoveries.firstOrNull()?.artworkUrl)
     val skippedColor = rememberArtworkColor(stats.mostSkipped.firstOrNull()?.artworkUrl)
-    val slide = slides[current]
+    val storyTrack = when (slide) {
+        RecapSlide.RECURRING_TRACK -> stats.trackStories.recurring
+        RecapSlide.COMEBACK -> stats.trackStories.comeback
+        RecapSlide.FIRST_AND_LAST -> stats.trackStories.last
+        else -> null
+    }
+    val storyColor = rememberArtworkColor(storyTrack?.play?.artworkUrl)
     val fallback = fallbackAccents[slide.ordinal % fallbackAccents.size]
     val targetAccent = when (slide) {
         RecapSlide.INTRO, RecapSlide.TOP_TRACKS -> topTrackColor
         RecapSlide.TOP_ARTIST, RecapSlide.SUMMARY -> topArtistColor
         RecapSlide.DISCOVERY -> discoveryColor
         RecapSlide.SKIPPED -> skippedColor
+        RecapSlide.RECURRING_TRACK, RecapSlide.COMEBACK, RecapSlide.FIRST_AND_LAST -> storyColor
         else -> null
     } ?: fallback
     val accent by animateColorAsState(
@@ -200,7 +225,7 @@ fun RecapStories(stats: RecapStats, onClose: () -> Unit) {
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(3.dp)
+                            .height(4.dp)
                             .clip(CircleShape)
                             .background(Color.White.copy(alpha = 0.28f)),
                     ) {
@@ -241,17 +266,17 @@ fun RecapStories(stats: RecapStats, onClose: () -> Unit) {
                 transitionSpec = {
                     val direction = if (forward) 1 else -1
                     (
-                        fadeIn(tween(320, delayMillis = 60)) +
-                            scaleIn(spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow), initialScale = 0.9f) +
-                            slideInHorizontally(spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow)) { it / 6 * direction }
-                        ) togetherWith (fadeOut(tween(180)) + scaleOut(tween(220), targetScale = 1.06f))
+                        fadeIn(tween(420, delayMillis = 70)) +
+                            scaleIn(tween(540, easing = FastOutSlowInEasing), initialScale = 0.85f) +
+                            slideInHorizontally(tween(540, easing = FastOutSlowInEasing)) { it / 4 * direction }
+                        ) togetherWith (fadeOut(tween(260)) + scaleOut(tween(380), targetScale = 1.14f))
                 },
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 label = "recapSlide",
             ) { index ->
                 Box(Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 12.dp)) {
                     when (slides[index]) {
-                        RecapSlide.INTRO -> IntroSlide(stats)
+                        RecapSlide.INTRO -> IntroSlide(stats, accent)
                         RecapSlide.MINUTES -> MinutesSlide(stats)
                         RecapSlide.TOP_ARTIST -> TopArtistSlide(stats)
                         RecapSlide.TOP_TRACKS -> TopTracksSlide(stats)
@@ -259,6 +284,12 @@ fun RecapStories(stats: RecapStats, onClose: () -> Unit) {
                         RecapSlide.RHYTHM -> RhythmSlide(stats, accent)
                         RecapSlide.DISCOVERY -> DiscoverySlide(stats)
                         RecapSlide.SKIPPED -> SkippedSlide(stats)
+                        RecapSlide.LISTENING_DAYS -> ListeningDaysSlide(stats.dailyMs.size)
+                        RecapSlide.STREAK -> ListeningDaysSlide(stats.longestStreak, streak = true)
+                        RecapSlide.BUSIEST_DAY -> BusiestDaySlide(stats)
+                        RecapSlide.RECURRING_TRACK -> RecurringTrackSlide(stats)
+                        RecapSlide.COMEBACK -> ComebackSlide(stats)
+                        RecapSlide.FIRST_AND_LAST -> FirstAndLastSlide(stats)
                         RecapSlide.SUMMARY -> SummarySlide(stats, summaryAccent, onReplay = { goTo(0) })
                     }
                 }
@@ -342,7 +373,7 @@ private fun Pill(text: String, delayMs: Int, strong: Boolean = false) {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun IntroSlide(stats: RecapStats) {
+private fun IntroSlide(stats: RecapStats, accent: Color) {
     val dateFormat = DateTimeFormatter.ofPattern("d MMMM", locale())
     val since = Instant.ofEpochMilli(stats.periodStart).atZone(ZoneId.systemDefault()).toLocalDate()
     Column(
@@ -353,6 +384,7 @@ private fun IntroSlide(stats: RecapStats) {
         Kicker(stringResource(Res.string.recap_kicker_intro))
         Spacer(Modifier.height(24.dp))
         Box(contentAlignment = Alignment.Center) {
+            RecapOrbit(accent, Modifier.size(300.dp))
             MorphArtwork(
                 url = stats.topTracks.firstOrNull()?.artworkUrl,
                 from = MaterialShapes.Circle,
@@ -394,6 +426,182 @@ private fun IntroSlide(stats: RecapStats) {
             fontSize = 13.sp,
             textAlign = TextAlign.Center,
             modifier = Modifier.revealed(noteReveal, offset = 10.dp),
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun TrackStorySlide(
+    title: String,
+    track: DatedRecapTrack,
+    detail: String,
+    footer: @Composable () -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Kicker(title)
+        Spacer(Modifier.height(20.dp))
+        MorphArtwork(
+            url = track.play.artworkUrl,
+            from = MaterialShapes.PuffyDiamond,
+            to = MaterialShapes.Cookie12Sided,
+            size = 168.dp,
+            delayMs = 120,
+        )
+        Spacer(Modifier.height(16.dp))
+        Headline(track.play.title, delayMs = 300, fontSize = 34, textAlign = TextAlign.Center)
+        Caption(track.play.artistName, delayMs = 450, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(16.dp))
+        Caption(detail, delayMs = 650, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(12.dp))
+        footer()
+    }
+}
+
+@Composable
+private fun RecurringTrackSlide(stats: RecapStats) {
+    val stories = stats.trackStories
+    val track = stories.recurring ?: return
+    val monthCount = stories.recurringMonths.size
+    val loc = locale()
+    TrackStorySlide(
+        title = stringResource(Res.string.recap_recurring_track),
+        track = track,
+        detail = pluralStringResource(Res.plurals.recap_recurring_months, monthCount, monthCount),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            for (row in 0..1) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (month in (row * 6 + 1)..(row * 6 + 6)) {
+                        val active = month in stories.recurringMonths
+                        val reveal = rememberReveal(850 + month * 35)
+                        Box(
+                            Modifier.weight(1f)
+                                .revealed(reveal, offset = 8.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color.White.copy(alpha = if (active) 0.88f else 0.10f))
+                                .padding(vertical = 5.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                Month.of(month).getDisplayName(TextStyle.SHORT_STANDALONE, loc),
+                                color = if (active) Color.Black else Color.White.copy(alpha = 0.65f),
+                                maxLines = 1,
+                                fontSize = 11.sp,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComebackSlide(stats: RecapStats) {
+    val stories = stats.trackStories
+    val track = stories.comeback ?: return
+    val previous = stories.comebackAfter ?: return
+    val days = stories.comebackDays.toInt()
+    val format = DateTimeFormatter.ofPattern("d MMMM", locale())
+    TrackStorySlide(
+        title = stringResource(Res.string.recap_comeback),
+        track = track,
+        detail = pluralStringResource(Res.plurals.recap_comeback_days, days, days),
+    ) {
+        Caption(
+            stringResource(Res.string.recap_comeback_dates, previous.format(format), track.date.format(format)),
+            delayMs = 1000,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+@Composable
+private fun FirstAndLastSlide(stats: RecapStats) {
+    val first = stats.trackStories.first ?: return
+    val last = stats.trackStories.last ?: return
+    val format = DateTimeFormatter.ofPattern("d MMMM", locale())
+    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
+        Headline(stringResource(Res.string.recap_first_and_last), delayMs = 100, fontSize = 38)
+        Spacer(Modifier.height(26.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            TimelineTrack(first, stringResource(Res.string.recap_first_track), format, 300, Modifier.weight(1f))
+            TimelineTrack(last, stringResource(Res.string.recap_last_track), format, 630, Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun TimelineTrack(
+    track: DatedRecapTrack,
+    label: String,
+    format: DateTimeFormatter,
+    delayMs: Int,
+    modifier: Modifier,
+) {
+    val reveal = rememberReveal(delayMs)
+    Column(
+        modifier.revealed(reveal, offset = 36.dp, fromScale = 0.85f)
+            .clip(RoundedCornerShape(22.dp))
+            .background(Color.White.copy(alpha = 0.12f))
+            .padding(10.dp),
+    ) {
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp))
+                .background(Color.White.copy(alpha = 0.10f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (track.play.artworkUrl != null) {
+                AsyncImage(
+                    model = hiResArtwork(track.play.artworkUrl),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Icon(Icons.Filled.MusicNote, contentDescription = null, tint = Color.White)
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(label, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+        Text(track.date.format(format), color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
+        Spacer(Modifier.height(8.dp))
+        Text(track.play.title, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(track.play.artistName, color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun ListeningDaysSlide(days: Int, streak: Boolean = false) {
+    val count by rememberCountUp(days.toLong(), delayMs = 250)
+    val title = if (streak) Res.string.recap_longest_streak else Res.string.recap_listening_days
+    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
+        Kicker(stringResource(title))
+        Spacer(Modifier.height(12.dp))
+        Headline(formatNumber(count), delayMs = 150, fontSize = 84)
+        Spacer(Modifier.height(12.dp))
+        val caption = if (streak) Res.plurals.recap_days_in_a_row else Res.plurals.recap_days_with_music
+        Caption(pluralStringResource(caption, days, formatNumber(days.toLong())), delayMs = 900)
+    }
+}
+
+@Composable
+private fun BusiestDaySlide(stats: RecapStats) {
+    val day = stats.busiestDay ?: return
+    val date = day.key.format(DateTimeFormatter.ofPattern("d MMMM", locale()))
+    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
+        Kicker(stringResource(Res.string.recap_busiest_day))
+        Spacer(Modifier.height(12.dp))
+        Headline(date, delayMs = 200)
+        Spacer(Modifier.height(12.dp))
+        Caption(
+            stringResource(Res.string.recap_minutes_that_day, formatNumber(minutes(day.value))),
+            delayMs = 600,
         )
     }
 }

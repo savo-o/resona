@@ -1059,4 +1059,40 @@
     <string name="offline_audio_export_progress">Сохранение %1$d из %2$d…</string>
     <string name="offline_audio_export_all">Сохранить все</string>
     <string name="offline_audio_export_selected">Сохранить выбранные (%1$d)</string>
+    <string name="session_expired_title">Сессия истекла</string>
+    <string name="session_expired_message">Откройте раздел «Аккаунт» и войдите в SoundCloud снова.</string>
+    <string name="recap_listening_days">Дни с музыкой</string>
+    <string name="recap_longest_streak">Самая длинная серия</string>
+    <string name="recap_busiest_day">Самый музыкальный день</string>
+    <string name="recap_minutes_that_day">Минут прослушивания за день — %1$s</string>
+    <plurals name="recap_days_with_music">
+        <item quantity="one">%1$s день с музыкой</item>
+        <item quantity="few">%1$s дня с музыкой</item>
+        <item quantity="many">%1$s дней с музыкой</item>
+        <item quantity="other">%1$s дня с музыкой</item>
+    </plurals>
+    <plurals name="recap_days_in_a_row">
+        <item quantity="one">%1$s день подряд</item>
+        <item quantity="few">%1$s дня подряд</item>
+        <item quantity="many">%1$s дней подряд</item>
+        <item quantity="other">%1$s дня подряд</item>
+    </plurals>
+    <string name="recap_recurring_track">Трек, к которому ты возвращался</string>
+    <string name="recap_comeback">Возвращение года</string>
+    <string name="recap_comeback_dates">%1$s → %2$s</string>
+    <string name="recap_first_and_last">Первый и последний трек года</string>
+    <string name="recap_first_track">Первый</string>
+    <string name="recap_last_track">Последний</string>
+    <plurals name="recap_recurring_months">
+        <item quantity="one">Звучал %1$d месяц</item>
+        <item quantity="few">Звучал %1$d разных месяца</item>
+        <item quantity="many">Звучал %1$d разных месяцев</item>
+        <item quantity="other">Звучал %1$d разных месяца</item>
+    </plurals>
+    <plurals name="recap_comeback_days">
+        <item quantity="one">Ты включил его снова через %1$d день</item>
+        <item quantity="few">Ты включил его снова через %1$d дня</item>
+        <item quantity="many">Ты включил его снова через %1$d дней</item>
+        <item quantity="other">Ты включил его снова через %1$d дня</item>
+    </plurals>
 </resources>

@@ -47,6 +47,15 @@ data class RecapTotals(
     val artistCount: Int,
 )
 
+data class RecapTrackPlay(
+    val trackId: Long,
+    val title: String,
+    val artistName: String,
+    val artworkUrl: String?,
+    val playedAt: Long,
+    val msPlayed: Long,
+)
+
 data class PlayMoment(
     val playedAt: Long,
     val msPlayed: Long,
@@ -165,6 +174,14 @@ interface PlayHistoryDao {
 
     @Query("SELECT playedAt, msPlayed FROM play_history WHERE playedAt >= :since AND playedAt < :until AND msPlayed > 0")
     suspend fun playMoments(since: Long, until: Long): List<PlayMoment>
+
+    @Query("""
+        SELECT trackId, title, artistName, artworkUrl, playedAt, msPlayed
+        FROM play_history
+        WHERE playedAt >= :since AND playedAt < :until AND msPlayed >= :minMs
+        ORDER BY playedAt, id
+    """)
+    suspend fun recapTrackPlays(since: Long, until: Long, minMs: Long = MIN_COUNTED_MS): List<RecapTrackPlay>
 
     @Query("""
         SELECT artistId, artistName, MAX(artworkUrl) AS artworkUrl, SUM(msPlayed) AS totalMs, COUNT(*) AS playCount

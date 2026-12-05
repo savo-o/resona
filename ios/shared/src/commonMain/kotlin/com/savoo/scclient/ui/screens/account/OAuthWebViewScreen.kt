@@ -109,11 +109,11 @@ fun OAuthWebViewScreen(
 
         ExtendedFloatingActionButton(
             onClick = {
-                val cookies = capture.currentCookies ?: capture.cookiesFromManager()
+                val cookies = capture.cookiesFromManager() ?: capture.currentCookies
                 val token = capture.currentToken ?: oauthTokenFromCookies(cookies)
                 if (token != null) {
-                    onTokenReceived(token)
                     cookies?.takeIf { it.isNotEmpty() }?.let(onCookiesReceived)
+                    onTokenReceived(token)
                 } else {
                     val message = context.getString(Res.string.login_browser_not_signed_in)
                     scope.launch { snackbarHostState.showSnackbar(message) }

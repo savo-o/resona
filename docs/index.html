@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>resona</title>
-<meta name="description" content="Resona is an open source SoundCloud client for Android, with an iOS version in beta. Material 3 Expressive, synced lyrics with Genius notes, search by a lyric line, Telegram import on Android, waveform seek and offline playback.">
+<meta name="description" content="Resona is an open source SoundCloud client for Android and iOS beta. Resona 2.1 Canary adds SoundCloud profiles, offline audio export, and new ways to discover music and back up favorites on Android.">
 <link rel="icon" type="image/png" href="favicon.png">
 <script>
     (function () {
@@ -394,6 +394,7 @@
     .tour-bar i { display: block; height: 100%; width: 0; background: var(--md-sys-color-primary); }
 
     .section { padding: 120px 0; }
+    .section + .section { padding-top: 0; }
     .section-head { max-width: 760px; }
     .section-head h2 { font-size: clamp(38px, 5.4vw, 68px); margin: 16px 0 18px; }
     .rule { border: none; border-top: 1px solid var(--md-sys-color-surface-container-highest); }
@@ -409,7 +410,6 @@
     .card.w3 { grid-column: span 3; }
     .card.w4 { grid-column: span 4; }
     .card .tag { font-family: var(--mono); font-size: 11px; font-weight: 600; letter-spacing: 1px; text-transform: uppercase; color: var(--md-sys-color-on-surface-variant); display: flex; align-items: center; gap: 8px; }
-    .card .tag b { color: var(--md-sys-color-primary); font-weight: 600; }
     .card .tag .material-symbols-rounded { font-size: 18px; color: var(--md-sys-color-primary); }
     .card h3 { font-family: var(--serif); font-size: 27px; font-weight: 500; letter-spacing: -.4px; line-height: 1.15; margin: 18px 0 10px; }
     .card p { font-size: 15px; line-height: 1.65; color: var(--md-sys-color-on-surface-variant); }
@@ -665,15 +665,16 @@
     <header class="hero wrap">
         <div class="eyebrow reveal">SoundCloud client for Android and iOS</div>
         <h1 class="display reveal">Music, <em>your way.</em></h1>
-        <p class="lede reveal">An open source SoundCloud client with Material 3 Expressive at its core. Lyrics with Genius notes, a waveform you can feel, and your Telegram music in the same library.</p>
+        <p class="lede reveal">An open source SoundCloud client with synced lyrics, waveform playback controls, and offline listening. In Resona 2.1 Canary, explore SoundCloud profiles and export your downloaded tracks.</p>
         <div class="actions reveal">
-            <a class="btn btn-filled" href="https://github.com/savo-o/resona/releases" target="_blank">
-                <span class="material-symbols-rounded">download</span> Download APK
+            <a class="btn btn-filled" href="https://github.com/savo-o/resona/releases/latest" target="_blank">
+                <span class="material-symbols-rounded">download</span> Stable APK
             </a>
             <a class="btn btn-tonal" href="ios.html">
                 <span class="material-symbols-rounded">phone_iphone</span> iOS version (beta)
             </a>
-            <a class="btn btn-text" href="#tour">Take the tour <span class="material-symbols-rounded">arrow_downward</span></a>
+            <a class="btn btn-text" href="#new">What’s new in 2.1</a>
+            <a class="btn btn-text" href="#tour">Take the tour</a>
         </div>
         <div class="meta reveal">
             <span><i></i>Android 8+</span>
@@ -752,14 +753,48 @@
 
     <section class="section wrap" id="new">
         <div class="section-head">
-            <div class="eyebrow reveal">New in 1.7</div>
-            <h2 class="display reveal">Touch it. <em>It touches back.</em></h2>
-            <p class="lede reveal">Every card below is live. Drag the waveform, tap a note, try a lyric. On an Android phone you will feel the haptics too.</p>
+            <div class="eyebrow reveal">Resona 2.1 Canary</div>
+            <h2 class="display reveal">What’s new in <em>2.1</em></h2>
+            <div class="actions reveal">
+                <a class="btn btn-tonal" href="https://github.com/savo-o/resona/releases/tag/canary" target="_blank" rel="noopener">
+                    <span class="material-symbols-rounded">science</span> Try 2.1 Canary
+                </a>
+            </div>
+        </div>
+
+        <div class="bento">
+            <div class="card w3 reveal">
+                <div class="tag"><span class="material-symbols-rounded">person</span>Android and iOS beta</div>
+                <h3>SoundCloud profiles</h3>
+                <p>Open an artist’s SoundCloud profile from a track to browse their uploads, playlists, and reposts.</p>
+            </div>
+            <div class="card w3 reveal">
+                <div class="tag"><span class="material-symbols-rounded">folder_open</span>Android and iOS beta</div>
+                <h3>Offline audio export</h3>
+                <p>Export downloaded tracks as audio files so you can keep a copy outside Resona.</p>
+            </div>
+            <div class="card w3 reveal">
+                <div class="tag"><span class="material-symbols-rounded">queue_music</span>Android</div>
+                <h3>Queues of similar tracks</h3>
+                <p>Start a queue of tracks like the one you’re playing. Turn on infinite mode to keep discovering similar tracks as the queue runs out.</p>
+            </div>
+            <div class="card w3 reveal">
+                <div class="tag"><span class="material-symbols-rounded">backup</span>Android</div>
+                <h3>Favorites backup in Telegram</h3>
+                <p>Back up your Resona favorites to Telegram Saved Messages and restore them from there. You can also add a track to your Telegram profile.</p>
+            </div>
+        </div>
+    </section>
+
+    <section class="section wrap" id="demos">
+        <div class="section-head">
+            <h2 class="display reveal">Try the <em>player features.</em></h2>
+            <p class="lede reveal">Drag the waveform, try the haptics, or tap a Genius note.</p>
         </div>
 
         <div class="bento">
             <div class="card w4 reveal">
-                <div class="tag"><span class="material-symbols-rounded">graphic_eq</span><b>New</b> Waveform seek</div>
+                <div class="tag"><span class="material-symbols-rounded">graphic_eq</span>Waveform seek</div>
                 <h3>A seek bar made of the song.</h3>
                 <p>Drawn from the track itself, offline files included. While you scrub, each tick is as strong as the music under your finger.</p>
                 <div class="demo"><div class="wf" id="seekDemo" data-bars="72"></div></div>
@@ -767,7 +802,7 @@
             </div>
 
             <div class="card w2 reveal">
-                <div class="tag"><span class="material-symbols-rounded">vibration</span><b>New</b> Haptics</div>
+                <div class="tag"><span class="material-symbols-rounded">vibration</span>Haptics</div>
                 <h3>Haptics that mean something.</h3>
                 <p>No buzz on every tap. Crisp clicks only where they matter.</p>
                 <div class="hap">
@@ -778,7 +813,7 @@
             </div>
 
             <div class="card w2 reveal" id="lsCard">
-                <div class="tag"><span class="material-symbols-rounded">manage_search</span><b>New</b> Lyric search</div>
+                <div class="tag"><span class="material-symbols-rounded">manage_search</span>Lyric search</div>
                 <h3>Find a song by one line.</h3>
                 <p>Genius finds the song from the words, SoundCloud plays it.</p>
                 <div class="ls-box">
@@ -792,7 +827,7 @@
             </div>
 
             <div class="card w2 reveal">
-                <div class="tag"><span class="material-symbols-rounded">lightbulb</span><b>New</b> Genius notes</div>
+                <div class="tag"><span class="material-symbols-rounded">lightbulb</span>Genius notes</div>
                 <h3>Lyrics with the story behind them.</h3>
                 <p>Lines with a note get a dashed underline. Tap the one below.</p>
                 <div class="anno">
@@ -831,13 +866,16 @@
     <section class="cta wrap">
         <div class="eyebrow reveal">Free, open source, no ads</div>
         <h2 class="display reveal">Ready to <em>press play?</em></h2>
-        <p class="lede reveal">Grab the latest APK, or the IPA for the iOS version (still in beta), from GitHub releases. No store and no account.</p>
+        <p class="lede reveal">Get the stable Android APK or follow the iOS beta installation guide. Resona 2.1 is available as a Canary build for both platforms.</p>
         <div class="actions reveal">
-            <a class="btn btn-filled" href="https://github.com/savo-o/resona/releases" target="_blank">
-                <span class="material-symbols-rounded">download</span> Download
+            <a class="btn btn-filled" href="https://github.com/savo-o/resona/releases/latest" target="_blank">
+                <span class="material-symbols-rounded">download</span> Stable APK
             </a>
             <a class="btn btn-tonal" href="ios.html">
                 <span class="material-symbols-rounded">phone_iphone</span> iOS version (beta)
+            </a>
+            <a class="btn btn-tonal" href="https://github.com/savo-o/resona/releases/tag/canary" target="_blank" rel="noopener">
+                <span class="material-symbols-rounded">science</span> 2.1 Canary
             </a>
             <a class="btn btn-text" href="https://github.com/savo-o/resona" target="_blank">Star on GitHub <span class="material-symbols-rounded">arrow_outward</span></a>
         </div>

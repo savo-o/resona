@@ -5,6 +5,7 @@ import com.savoo.scclient.data.local.ArtistListenStat
 import com.savoo.scclient.data.local.PlayHistoryDao
 import com.savoo.scclient.data.local.PlayMoment
 import com.savoo.scclient.data.local.RecapTotals
+import com.savoo.scclient.data.local.RecapTrackPlay
 import com.savoo.scclient.data.local.TrackListenStat
 import com.savoo.scclient.data.local.TrackSkipStat
 import kotlinx.coroutines.Dispatchers
@@ -16,6 +17,18 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 enum class ListenerTime { MORNING, DAY, EVENING, NIGHT }
+
+data class DatedRecapTrack(val play: RecapTrackPlay, val date: LocalDate)
+
+data class RecapTrackStories(
+    val first: DatedRecapTrack? = null,
+    val last: DatedRecapTrack? = null,
+    val recurring: DatedRecapTrack? = null,
+    val recurringMonths: Set<Int> = emptySet(),
+    val comeback: DatedRecapTrack? = null,
+    val comebackAfter: LocalDate? = null,
+    val comebackDays: Long = 0,
+)
 
 data class RecapStats(
     val year: Int,
@@ -32,7 +45,25 @@ data class RecapStats(
     val discoveredFrom: Long?,
     val discoveries: List<ArtistDiscoveryStat>,
     val mostSkipped: List<TrackSkipStat>,
+    val dailyMs: Map<LocalDate, Long> = emptyMap(),
+    val trackStories: RecapTrackStories = RecapTrackStories(),
 ) {
+    val busiestDay: Map.Entry<LocalDate, Long>?
+        get() = dailyMs.entries.minWithOrNull(compareByDescending<Map.Entry<LocalDate, Long>> { it.value }.thenBy { it.key })
+
+    val longestStreak: Int
+        get() {
+            var previous: LocalDate? = null
+            var streak = 0
+            var longest = 0
+            for (day in dailyMs.keys.sorted()) {
+                streak = if (previous?.plusDays(1) == day) streak + 1 else 1
+                longest = maxOf(longest, streak)
+                previous = day
+            }
+            return longest
+        }
+
     val eligible: Boolean get() = totals.totalMs >= RecapMath.MIN_ELIGIBLE_MS
     val topMonth: Int? get() = monthlyMs.withIndex().filter { it.value > 0 }.maxByOrNull { it.value }?.index?.plus(1)
 }
@@ -67,6 +98,63 @@ object RecapMath {
             months[month - 1] += moment.msPlayed
         }
         return months.toList()
+    }
+
+    fun trackStories(plays: List<RecapTrackPlay>, zone: ZoneId): RecapTrackStories {
+        data class TrackHistory(
+            var last: DatedRecapTrack,
+            val months: MutableSet<Int> = mutableSetOf(),
+            var totalMs: Long = 0,
+        )
+
+        val tracks = mutableMapOf<Long, TrackHistory>()
+        var first: DatedRecapTrack? = null
+        var last: DatedRecapTrack? = null
+        var comeback: DatedRecapTrack? = null
+        var comebackAfter: LocalDate? = null
+        var comebackDays = 0L
+        for (play in plays) {
+            val date = Instant.ofEpochMilli(play.playedAt).atZone(zone).toLocalDate()
+            val dated = DatedRecapTrack(play, date)
+            if (first == null) first = dated
+            last = dated
+
+            val history = tracks.getOrPut(play.trackId) { TrackHistory(dated) }
+            val gap = date.toEpochDay() - history.last.date.toEpochDay()
+            if (gap > comebackDays) {
+                comeback = dated
+                comebackAfter = history.last.date
+                comebackDays = gap
+            }
+            history.last = dated
+            history.months.add(date.monthValue)
+            history.totalMs += play.msPlayed
+        }
+
+        val recurring = tracks.values
+            .filter { it.months.size > 1 }
+            .minWithOrNull(
+                compareByDescending<TrackHistory> { it.months.size }
+                    .thenByDescending { it.totalMs }
+                    .thenBy { it.last.play.trackId },
+            )
+        return RecapTrackStories(
+            first = first,
+            last = last.takeIf { plays.size > 1 },
+            recurring = recurring?.last,
+            recurringMonths = recurring?.months.orEmpty(),
+            comeback = comeback,
+            comebackAfter = comebackAfter,
+            comebackDays = comebackDays,
+        )
+    }
+
+    fun dailyMs(moments: List<PlayMoment>, zone: ZoneId): Map<LocalDate, Long> = buildMap {
+        for (moment in moments) {
+            if (moment.msPlayed <= 0) continue
+            val date = Instant.ofEpochMilli(moment.playedAt).atZone(zone).toLocalDate()
+            put(date, (get(date) ?: 0L) + moment.msPlayed)
+        }
     }
 
     fun hourlyMs(moments: List<PlayMoment>, zone: ZoneId): List<Long> {
@@ -109,6 +197,8 @@ class RecapRepository @Inject constructor(
             startedMidYear = firstPlayedAt != null && firstPlayedAt > yearStart,
             totals = playHistoryDao.recapTotals(yearStart, yearEnd),
             monthlyMs = RecapMath.monthlyMs(moments, zone),
+            dailyMs = RecapMath.dailyMs(moments, zone),
+            trackStories = RecapMath.trackStories(playHistoryDao.recapTrackPlays(yearStart, yearEnd), zone),
             hourlyMs = hourly,
             listenerTime = RecapMath.listenerTime(hourly),
             topArtists = playHistoryDao.recapTopArtists(yearStart, yearEnd, TOP_LIMIT),

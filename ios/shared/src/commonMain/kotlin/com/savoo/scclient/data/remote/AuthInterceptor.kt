@@ -82,7 +82,11 @@ class AuthInterceptor(
         }
         val rejectedToken = token
         if (call.response.status.value == 401 && rejectedToken != null) {
-            val freshToken = sessionRefresher.refresh(rejectedToken, clientId)
+            val freshToken = sessionRefresher.refresh(
+                rejectedToken, clientId,
+                accountRejected = request.url.host == "api-v2.soundcloud.com" &&
+                    request.method.value == "GET" && request.url.build().encodedPath == "/me",
+            )
             if (freshToken != null && freshToken != token) {
                 token = freshToken
                 applyCommonHeaders(request, clientId, token)

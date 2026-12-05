@@ -3,6 +3,7 @@ package com.savoo.scclient.ui.screens.recap
 import com.savoo.scclient.data.local.ArtistDiscoveryStat
 import com.savoo.scclient.data.local.ArtistListenStat
 import com.savoo.scclient.data.local.RecapTotals
+import com.savoo.scclient.data.local.RecapTrackPlay
 import com.savoo.scclient.data.local.TrackListenStat
 import com.savoo.scclient.data.local.TrackSkipStat
 import com.savoo.scclient.data.repository.RecapMath
@@ -24,13 +25,34 @@ object RecapDemo {
                 else -> 150L
             } * MINUTE
         }
+        val trackStories = RecapMath.trackStories(
+            listOf(
+                RecapTrackPlay(11, "night drive (slowed)", "Moonrise Kid", null, start + MINUTE, MINUTE * 3),
+                RecapTrackPlay(12, "Paper Planes Over Tokyo", "velvet hours", null, start + MINUTE * 8, MINUTE * 4),
+                RecapTrackPlay(11, "night drive (slowed)", "Moonrise Kid", null,
+                    LocalDate.of(year, 2, 14).atStartOfDay(zone).toInstant().toEpochMilli(), MINUTE * 3),
+                RecapTrackPlay(11, "night drive (slowed)", "Moonrise Kid", null,
+                    LocalDate.of(year, 6, 12).atStartOfDay(zone).toInstant().toEpochMilli(), MINUTE * 3),
+                RecapTrackPlay(12, "Paper Planes Over Tokyo", "velvet hours", null, end - MINUTE * 5, MINUTE * 4),
+            ),
+            zone,
+        )
         return RecapStats(
+            trackStories = trackStories,
             year = year,
             periodStart = start,
             periodEnd = end,
             startedMidYear = false,
             totals = RecapTotals(totalMs = monthly.sum(), playCount = 4312, trackCount = 1187, artistCount = 402),
             monthlyMs = monthly,
+            dailyMs = (0 until 12).flatMap { month ->
+                val days = 12 + month % 7
+                (1..days).map { day ->
+                    val duration = monthly[month] / (days + 1)
+                    LocalDate.of(year, month + 1, day) to
+                        if (day == days) monthly[month] - duration * (days - 1) else duration
+                }
+            }.toMap(),
             hourlyMs = hourly,
             listenerTime = RecapMath.listenerTime(hourly),
             topArtists = listOf(

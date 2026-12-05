@@ -72,7 +72,13 @@ class AuthInterceptor @Inject constructor(
             }
         }
         if (response.code == 401 && token != null) {
-            val freshToken = runBlocking { sessionRefresher.refresh(token, clientId) }
+            val freshToken = runBlocking {
+                sessionRefresher.refresh(
+                    token, clientId,
+                    accountRejected = original.url.host == "api-v2.soundcloud.com" &&
+                        original.method == "GET" && original.url.encodedPath == "/me",
+                )
+            }
             if (freshToken != null && freshToken != token) {
                 response.close()
                 token = freshToken

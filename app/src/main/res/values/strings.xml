@@ -1089,4 +1089,32 @@
     <string name="telegram_auth_send_email">Send code to email</string>
     <string name="telegram_qr_waiting_network">Reconnecting to Telegram…</string>
     <string name="telegram_qr_waiting_confirmation">Waiting for Telegram to confirm sign-in…</string>
+    <string name="session_expired_title">Session expired</string>
+    <string name="session_expired_message">Open Account and sign in to SoundCloud again.</string>
+    <string name="recap_listening_days">Listening days</string>
+    <string name="recap_longest_streak">Longest listening streak</string>
+    <string name="recap_busiest_day">Your biggest listening day</string>
+    <string name="recap_minutes_that_day">%1$s minutes of listening that day</string>
+    <plurals name="recap_days_with_music">
+        <item quantity="one">%1$s day with music</item>
+        <item quantity="other">%1$s days with music</item>
+    </plurals>
+    <plurals name="recap_days_in_a_row">
+        <item quantity="one">%1$s day in a row</item>
+        <item quantity="other">%1$s days in a row</item>
+    </plurals>
+    <string name="recap_recurring_track">The track you kept coming back to</string>
+    <string name="recap_comeback">Comeback of the year</string>
+    <string name="recap_comeback_dates">%1$s → %2$s</string>
+    <string name="recap_first_and_last">First and last tracks of the year</string>
+    <string name="recap_first_track">First</string>
+    <string name="recap_last_track">Last</string>
+    <plurals name="recap_recurring_months">
+        <item quantity="one">Played in %1$d month</item>
+        <item quantity="other">Played in %1$d different months</item>
+    </plurals>
+    <plurals name="recap_comeback_days">
+        <item quantity="one">You played it again %1$d day later</item>
+        <item quantity="other">You played it again %1$d days later</item>
+    </plurals>
 </resources>

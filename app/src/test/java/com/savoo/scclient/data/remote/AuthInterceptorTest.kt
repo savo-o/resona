@@ -66,6 +66,7 @@ class AuthInterceptorTest {
 
     @Test fun neverFallsBackToAnonymousForAccountWritesOrMe() {
         tokens.saveWebToken("expired")
+        tokens.saveCookies("session=old")
         val client = authenticatedClient(fakeClient { response(it, 503) }) { response(it, 401) }
         for (url in listOf("https://api-v2.soundcloud.com/me", "https://api-v2.soundcloud.com/users/1/track_likes/2")) {
             val request = Request.Builder().url(url).apply { if (url.endsWith("/2")) delete() }.build()
@@ -73,6 +74,27 @@ class AuthInterceptorTest {
         }
         assertEquals(2, requests.size)
         assertTrue(requests.all { it.header("Authorization") == "OAuth expired" })
+    }
+
+    @Test fun expiresSessionWhenMeRejectsItAndThereAreNoRecoveryCredentials() {
+        tokens.saveWebToken("expired")
+        val client = authenticatedClient(fakeClient { error("Unexpected refresh request") }) { response(it, 401) }
+        client.newCall(Request.Builder().url("https://api-v2.soundcloud.com/me").build()).execute().close()
+
+        assertNull(tokens.accessToken)
+        assertFalse(tokens.isLoggedIn.value)
+        assertTrue(tokens.sessionExpired.value)
+        tokens.saveWebToken("signed-in-again")
+        assertFalse(tokens.sessionExpired.value)
+    }
+
+    @Test fun retainsSessionWhenOAuthRefreshIsTemporarilyUnavailable() {
+        tokens.save(TokenResponse("expired", "refresh", 3600, null))
+        val client = authenticatedClient(fakeClient { response(it, 503) }) { response(it, 401) }
+        client.newCall(Request.Builder().url("https://api-v2.soundcloud.com/me").build()).execute().close()
+
+        assertEquals("expired", tokens.accessToken)
+        assertFalse(tokens.sessionExpired.value)
     }
 
     @Test fun refreshesOAuthTokenAndRetriesAuthenticatedRequest() {

@@ -1,5 +1,14 @@
 package com.savoo.scclient
 
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.savoo.scclient.auth.TokenStore
+import com.savoo.scclient.data.repository.TrackRepository
+import androidx.compose.ui.res.stringResource
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -52,6 +61,8 @@ import javax.inject.Inject
 @AndroidEntryPoint
 class MainActivity : FragmentActivity() {
 
+    @Inject lateinit var tokenStore: TokenStore
+    @Inject lateinit var trackRepository: TrackRepository
     @Inject lateinit var settingsRepository: SettingsRepository
     @Inject lateinit var playerController: PlayerController
     @Inject lateinit var webBridge: WebViewApiBridge
@@ -250,7 +261,35 @@ class MainActivity : FragmentActivity() {
                                 },
                             )
                         }
-                        else -> RootScreen(initialDeepLink = deepLinkTarget, deepLinkKey = deepLinkKey)
+                        else -> {
+                            RootScreen(initialDeepLink = deepLinkTarget, deepLinkKey = deepLinkKey)
+                            val lifecycle = LocalLifecycleOwner.current.lifecycle
+                            LaunchedEffect(lifecycle) {
+                                lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                                    if (tokenStore.isLoggedIn.value) {
+                                        try {
+                                            trackRepository.getMe()
+                                        } catch (cancelled: CancellationException) {
+                                            throw cancelled
+                                        } catch (_: Exception) {
+                                        }
+                                    }
+                                }
+                            }
+                            val sessionExpired by tokenStore.sessionExpired.collectAsState()
+                            if (sessionExpired) {
+                                AlertDialog(
+                                    onDismissRequest = tokenStore::acknowledgeSessionExpiry,
+                                    title = { Text(stringResource(R.string.session_expired_title)) },
+                                    text = { Text(stringResource(R.string.session_expired_message)) },
+                                    confirmButton = {
+                                        TextButton(onClick = tokenStore::acknowledgeSessionExpiry) {
+                                            Text(stringResource(R.string.track_dialog_ok))
+                                        }
+                                    },
+                                )
+                            }
+                        }
                     }
                     val challenge by dataDomeChallenge.pending.collectAsState()
                     if (!locked) {
