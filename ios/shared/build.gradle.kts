@@ -24,6 +24,12 @@ kotlin {
                 implementation(compose.desktop.currentOs)
                 implementation(libs.ktor.client.okhttp)
                 implementation(libs.kotlinx.coroutines.swing)
+                // Only the FFmpeg part of JavaCV is used; its other native presets are left out.
+                implementation(libs.javacv.get().toString()) { isTransitive = false }
+                implementation(libs.javacpp)
+                implementation(libs.ffmpeg)
+                runtimeOnly("${libs.javacpp.get()}:windows-x86_64")
+                runtimeOnly("${libs.ffmpeg.get()}:windows-x86_64")
             }
         }
         commonMain.dependencies {
@@ -93,6 +99,17 @@ dependencies {
 
 room {
     schemaDirectory("$projectDir/schemas")
+}
+
+compose.desktop {
+    application {
+        mainClass = "com.savoo.scclient.MainKt"
+        nativeDistributions {
+            packageName = "Resona"
+            packageVersion = "2.1.0"
+            includeAllModules = true
+        }
+    }
 }
 
 compose.resources {

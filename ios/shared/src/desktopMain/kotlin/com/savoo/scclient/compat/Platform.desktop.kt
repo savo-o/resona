@@ -47,5 +47,5 @@ actual object Platform {
         Locale.setDefault(Locale.forLanguageTag(resolved))
     }
 
-    private fun dir(path: String): String = JFile(path).apply { mkdirs() }.absolutePath
+    private fun dir(path: String): String = JFile(path).apply { mkdirs() }.absoluteFile.invariantSeparatorsPath
 }

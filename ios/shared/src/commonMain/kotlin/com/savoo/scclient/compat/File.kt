@@ -14,7 +14,7 @@ class File(path: String) {
     constructor(parent: File, child: String) : this("${parent.path.trimEnd('/')}/$child")
     constructor(parent: String, child: String) : this("${parent.trimEnd('/')}/$child")
 
-    val path: String = path
+    val path: String = path.replace('\\', '/')
     private val p get() = Path(path)
 
     val absolutePath: String get() = path

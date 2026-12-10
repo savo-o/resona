@@ -24,7 +24,26 @@ jobs:
           java-version: "17"
           cache: gradle
 
-      - name: Compile desktop target
+      - name: Build portable app
         working-directory: ios
         shell: bash
-        run: ./gradlew :shared:compileKotlinDesktop --no-daemon --no-configuration-cache --stacktrace
+        run: ./gradlew :shared:createDistributable --no-daemon --no-configuration-cache
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Resona-windows
+          path: ios/shared/build/compose/binaries/main/app
+          if-no-files-found: error
+
+      - name: Smoke test (start the app and watch it for 40 seconds)
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path ios/shared/build/compose/binaries/main/app/Resona/Resona.exe).Path
+          $p = Start-Process $exe -PassThru
+          Start-Sleep -Seconds 40
+          $log = "$env:APPDATA\Resona\crash.log"
+          if (Test-Path $log) { Get-Content $log -TotalCount 80; $crashed = $true }
+          if ($p.HasExited) { Write-Host "app exited with code $($p.ExitCode)"; exit 1 }
+          Write-Host "app is still running"
+          Stop-Process -Id $p.Id
+          if ($crashed) { exit 1 }
