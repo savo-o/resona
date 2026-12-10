@@ -195,7 +195,7 @@ class DesktopAudioPlayer(private val effects: SoundEffects) : AudioPlayer {
                 }
             }
             val filter = tempo!!
-            filter.pushSamples(CHANNELS, SAMPLE_RATE, avutil.AV_SAMPLE_FMT_FLT, FloatBuffer.wrap(input))
+            filter.pushSamples(0, CHANNELS, SAMPLE_RATE, avutil.AV_SAMPLE_FMT_FLT, FloatBuffer.wrap(input))
             val chunks = ArrayList<FloatArray>()
             while (true) {
                 val out = filter.pullSamples()?.samples?.firstOrNull() as? FloatBuffer ?: break
