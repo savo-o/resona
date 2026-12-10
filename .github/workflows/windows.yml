@@ -1,0 +1,30 @@
+name: Windows build
+
+on:
+  push:
+    branches: [windows-port]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Compile desktop target
+        working-directory: ios
+        shell: bash
+        run: ./gradlew :shared:compileKotlinDesktop --no-daemon --no-configuration-cache --stacktrace

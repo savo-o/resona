@@ -16,7 +16,16 @@ kotlin {
         }
     }
 
+    jvm("desktop")
+
     sourceSets {
+        val desktopMain by getting {
+            dependencies {
+                implementation(compose.desktop.currentOs)
+                implementation(libs.ktor.client.okhttp)
+                implementation(libs.kotlinx.coroutines.swing)
+            }
+        }
         commonMain.dependencies {
             implementation(compose.runtime)
             implementation(compose.foundation)
@@ -78,7 +87,7 @@ kotlin {
 }
 
 dependencies {
-    listOf("kspIosX64", "kspIosArm64", "kspIosSimulatorArm64").forEach { add(it, libs.room.compiler) }
+    listOf("kspIosX64", "kspIosArm64", "kspIosSimulatorArm64", "kspDesktop").forEach { add(it, libs.room.compiler) }
 }
 
 room {
