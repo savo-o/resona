@@ -14,7 +14,7 @@ class File(path: String) {
     constructor(parent: File, child: String) : this("${parent.path.trimEnd('/')}/$child")
     constructor(parent: String, child: String) : this("${parent.trimEnd('/')}/$child")
 
-    val path: String = path
+    val path: String = path.replace('\\', '/')
     private val p get() = Path(path)
 
     val absolutePath: String get() = path
@@ -27,7 +27,9 @@ class File(path: String) {
     fun exists(): Boolean = SystemFileSystem.exists(p)
     fun isFile(): Boolean = SystemFileSystem.metadataOrNull(p)?.isRegularFile == true
     fun isDirectory(): Boolean = SystemFileSystem.metadataOrNull(p)?.isDirectory == true
+    @get:kotlin.jvm.JvmName("isFileValue")
     val isFile: Boolean get() = isFile()
+    @get:kotlin.jvm.JvmName("isDirectoryValue")
     val isDirectory: Boolean get() = isDirectory()
     fun length(): Long = SystemFileSystem.metadataOrNull(p)?.size ?: 0L
 
