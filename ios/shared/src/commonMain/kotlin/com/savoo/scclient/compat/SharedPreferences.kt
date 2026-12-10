@@ -9,7 +9,6 @@ interface SharedPreferences {
     fun getBoolean(key: String, defValue: Boolean): Boolean
     fun contains(key: String): Boolean
     fun getAll(): Map<String, *>
-    val all: Map<String, *> get() = getAll()
     fun edit(): Editor
 
     interface Editor {

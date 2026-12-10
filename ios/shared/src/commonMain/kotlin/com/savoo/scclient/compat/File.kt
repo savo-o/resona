@@ -27,7 +27,9 @@ class File(path: String) {
     fun exists(): Boolean = SystemFileSystem.exists(p)
     fun isFile(): Boolean = SystemFileSystem.metadataOrNull(p)?.isRegularFile == true
     fun isDirectory(): Boolean = SystemFileSystem.metadataOrNull(p)?.isDirectory == true
+    @get:kotlin.jvm.JvmName("isFileValue")
     val isFile: Boolean get() = isFile()
+    @get:kotlin.jvm.JvmName("isDirectoryValue")
     val isDirectory: Boolean get() = isDirectory()
     fun length(): Long = SystemFileSystem.metadataOrNull(p)?.size ?: 0L
 
