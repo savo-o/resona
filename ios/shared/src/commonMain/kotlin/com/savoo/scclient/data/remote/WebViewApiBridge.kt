@@ -29,7 +29,7 @@ class WebViewApiBridge(
     private val challenge: DataDomeChallenge,
 ) {
     private var webView: WebView? = null
-    private var pageReady = CompletableDeferred<Unit>()
+    private var pageGeneration = 0
     private val callMutex = Mutex()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var nextCallId = 0
@@ -68,7 +68,6 @@ class WebViewApiBridge(
         wv.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView, url: String?) {
                 Log.d(TAG, "page loaded: $url")
-                if (!pageReady.isCompleted) pageReady.complete(Unit)
             }
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -80,7 +79,7 @@ class WebViewApiBridge(
             }
         }
         syncCookiesToWebView()
-        wv.loadUrl("https://soundcloud.com/discover")
+        wv.loadUrl(BRIDGE_PAGE_URL)
 
         // This page loads once at cold start, usually before the user has logged in. Reload it
         // (with freshly-synced cookies) whenever login state changes to true, so the bridge's
@@ -89,9 +88,7 @@ class WebViewApiBridge(
         tokenStore.isLoggedIn
             .onEach { loggedIn ->
                 if (loggedIn) {
-                    pageReady = CompletableDeferred()
-                    syncCookiesToWebView()
-                    webView?.reload()
+                    webView?.let { reloadBridgePage(it) }
                 }
             }
             .launchIn(scope)
@@ -224,16 +221,27 @@ class WebViewApiBridge(
         return callMutex.withLock {
             val lockedAt = SystemClock.elapsedRealtime()
             val wv = webView ?: return@withLock BridgeResponse(0, null)
-            if (withTimeoutOrNull(8000) { pageReady.await() } == null) {
-                Log.w(TAG, "$method $url: page never became ready")
-                DebugLog.log(TAG, "$method $url: page never became ready")
+            var generation = awaitPage(wv, 6000)
+            if (generation == null) {
+                // A heavy SoundCloud page can stay in `loading` forever (or land on an error
+                // document after a bad network transition). Reload once so the next poll gets a
+                // fresh JS context instead of failing every write for the rest of the process.
+                val host = wv.url?.let { Uri.parse(it).host }
+                DebugLog.log(TAG, "$method ${url.substringAfter("soundcloud.com")}: bridge page not ready (host=$host), reloading")
+                reloadBridgePage(wv)
+                generation = awaitPage(wv, 12000)
+            }
+            if (generation == null) {
+                val host = wv.url?.let { Uri.parse(it).host }
+                DebugLog.log(TAG, "$method ${url.substringAfter("soundcloud.com")}: bridge page unavailable, host=$host")
                 return@withLock BridgeResponse(0, null)
             }
             val readyAt = SystemClock.elapsedRealtime()
 
+            val version = appVersion(generation)
+            if (webView !== wv || pageGeneration != generation) return@withLock BridgeResponse(0, null)
             val clientId = clientIdProvider.cachedOrFallback()
             val token = tokenStore.accessToken.orEmpty()
-            val version = appVersion()
             val fullUrl = buildString {
                 append(url)
                 append("?client_id=").append(clientId)
@@ -253,6 +261,11 @@ class WebViewApiBridge(
             val js = """
                 (function() {
                     window.$slot = { done: false, result: null };
+                    if (!($PAGE_READY_JS)) {
+                        window.$slot.result = JSON.stringify({code: 0, ok: false, error: 'page_unavailable'});
+                        window.$slot.done = true;
+                        return;
+                    }
                     fetch(${JSONObject.quote(fullUrl)}, {
                         method: ${JSONObject.quote(method)},
                         credentials: 'include',
@@ -301,20 +314,49 @@ class WebViewApiBridge(
         }
     }
 
-    private suspend fun appVersion(): String? {
+    private suspend fun reloadBridgePage(wv: WebView) {
+        if (webView !== wv) return
+        pageGeneration++
+        cachedAppVersion = null
+        withContext(Dispatchers.Main) {
+            syncCookiesToWebView()
+            wv.loadUrl(BRIDGE_PAGE_URL)
+        }
+    }
+
+    // Only the committed origin matters here: waiting for readyState to leave `loading`
+    // can hang forever if one of the page's subresources never finishes.
+    private suspend fun awaitPage(wv: WebView, timeoutMs: Long): Int? = withTimeoutOrNull(timeoutMs) {
+        while (webView === wv) {
+            val generation = pageGeneration
+            if (evalOnMain(wv, PAGE_READY_JS) == "true" && webView === wv && pageGeneration == generation) {
+                return@withTimeoutOrNull generation
+            }
+            delay(250)
+        }
+        null
+    }
+
+    private suspend fun appVersion(generation: Int): String? {
         cachedAppVersion?.let { return it }
         val wv = webView ?: return null
         val raw = evalOnMain(wv, "(function() { return window.__sc_version || (window.webpackJsonp && window.__sc_version) || null; })()")
         val value = raw?.removeSurrounding("\"")?.takeIf { it.isNotBlank() && it != "null" }
         Log.d(TAG, "app_version from page: $value")
-        cachedAppVersion = value
+        if (webView === wv && pageGeneration == generation) cachedAppVersion = value
         return value
     }
 
     private suspend fun evalOnMain(wv: WebView, js: String): String? = withContext(Dispatchers.Main) {
         val deferred = CompletableDeferred<String?>()
         wv.evaluateJavascript(js) { result -> deferred.complete(result?.takeIf { it != "null" }) }
-        deferred.await()
+        withTimeoutOrNull(3000) { deferred.await() }
+    }
+
+    private companion object {
+        const val BRIDGE_PAGE_URL = "https://soundcloud.com/discover"
+        const val PAGE_READY_JS =
+            "(location.origin === 'https://soundcloud.com' || location.origin === 'https://m.soundcloud.com')"
     }
 }
 

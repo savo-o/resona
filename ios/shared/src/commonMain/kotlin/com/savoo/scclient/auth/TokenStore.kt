@@ -34,14 +34,17 @@ class TokenStore(
     fun save(token: TokenResponse) = synchronized(lock) {
         accessToken = token.accessToken
         refreshToken = token.refreshToken
-        if (webCookies.orEmpty().split(';').any { it.trim().startsWith("oauth_token=") }) {
-            replaceCookie("oauth_token=${token.accessToken}")
-        }
-        token.refreshToken?.let { refreshed ->
-            if (webCookies.orEmpty().split(';').any { it.trim().startsWith("oauth_refresh_token=") }) {
-                replaceCookie("oauth_refresh_token=$refreshed")
-            }
-        }
+        syncAuthCookies(token.accessToken, token.refreshToken)
+        acknowledgeSessionExpiry()
+        _isLoggedIn.value = true
+    }
+
+    fun saveWebSession(accessTokenValue: String, cookies: String?) = synchronized(lock) {
+        if (cookies != null) webCookies = cookies
+        val cookieRefresh = cookieValue(webCookies, "oauth_refresh_token")
+        accessToken = accessTokenValue
+        refreshToken = cookieRefresh
+        syncAuthCookies(accessTokenValue, cookieRefresh)
         acknowledgeSessionExpiry()
         _isLoggedIn.value = true
     }
@@ -49,9 +52,7 @@ class TokenStore(
     fun saveWebToken(accessTokenValue: String) = synchronized(lock) {
         accessToken = accessTokenValue
         refreshToken = null
-        if (webCookies.orEmpty().split(';').any { it.trim().startsWith("oauth_token=") }) {
-            replaceCookie("oauth_token=$accessTokenValue")
-        }
+        syncAuthCookies(accessTokenValue, null)
         acknowledgeSessionExpiry()
         _isLoggedIn.value = true
     }
@@ -100,6 +101,19 @@ class TokenStore(
         save(token)
         token.accessToken
     }
+
+    private fun syncAuthCookies(access: String?, refresh: String?) {
+        if (webCookies.isNullOrBlank()) return
+        if (!access.isNullOrBlank()) replaceCookie("oauth_token=$access")
+        if (!refresh.isNullOrBlank()) replaceCookie("oauth_refresh_token=$refresh")
+    }
+
+    private fun cookieValue(cookies: String?, name: String): String? =
+        cookies?.split(';')
+            ?.map { it.trim() }
+            ?.firstOrNull { it.startsWith("$name=") }
+            ?.substringAfter('=')
+            ?.takeIf { it.isNotBlank() }
 
     companion object {
         private const val KEY_EXPIRED = "session_expired"

@@ -44,6 +44,7 @@ expect class WebView(context: Context) {
     var webViewClient: WebViewClient
     var webChromeClient: WebChromeClient?
     var alpha: Float
+    val url: String?
     fun loadUrl(url: String)
     fun loadDataWithBaseURL(baseUrl: String?, data: String, mimeType: String?, encoding: String?, historyUrl: String?)
     fun reload()
@@ -61,6 +62,7 @@ expect class CookieManager {
     fun getCookie(url: String): String?
     fun removeAllCookies(callback: ((Boolean) -> Unit)?)
     fun flush()
+    fun refresh(callback: (() -> Unit)? = null)
 
     companion object {
         fun getInstance(): CookieManager

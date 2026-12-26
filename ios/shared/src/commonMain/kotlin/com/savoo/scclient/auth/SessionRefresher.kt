@@ -13,6 +13,8 @@ import com.savoo.scclient.compat.http.FormBody
 import com.savoo.scclient.compat.http.OkHttpClient
 import com.savoo.scclient.compat.http.Request
 import com.savoo.scclient.compat.JSONObject
+import com.savoo.scclient.compat.Base64
+import com.savoo.scclient.debug.DebugLog
 
 class SessionRefresher(
     private val tokenStore: TokenStore,
@@ -54,18 +56,23 @@ class SessionRefresher(
 
     private fun refreshOAuth(clientId: String, rejectedToken: String): String? {
         val refreshToken = tokenStore.refreshToken ?: return null
+        val authToken = cookieValue(tokenStore.webCookies, "oauth_token") ?: rejectedToken
+        val jwtClientId = jwtClientId(authToken)
+        val refreshClientId = jwtClientId ?: clientId
         val request = Request.Builder().url(OAuthConfig.TOKEN_URL)
             .header("User-Agent", BROWSER_USER_AGENT)
             .post(FormBody.Builder()
                 .add("grant_type", "refresh_token")
-                .add("client_id", clientId)
+                .add("client_id", refreshClientId)
                 .add("refresh_token", refreshToken)
                 .build())
             .build()
         return client.newCall(request).execute().use { response ->
             val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
-                if (response.code == 400 && JSONObject(body).optString("error") == "invalid_grant") {
+                val error = runCatching { JSONObject(body).optString("error") }.getOrNull()
+                if (response.code == 400 && (error == "invalid_grant" || error == "invalid_client")) {
+                    DebugLog.log(TAG, "OAuth refresh rejected ($error) using ${if (jwtClientId != null) "token client_id" else "fallback client_id"}")
                     return@use null
                 }
                 error("OAuth refresh failed: ${response.code}")
@@ -73,6 +80,7 @@ class SessionRefresher(
             val json = JSONObject(body)
             val access = json.optString("access_token").takeIf { it.isNotBlank() && it != "null" }
                 ?: error("Missing access token")
+            DebugLog.log(TAG, "OAuth refresh succeeded using ${if (jwtClientId != null) "token client_id" else "fallback client_id"}")
             tokenStore.saveRefreshedSession(
                 rejectedToken,
                 TokenResponse(
@@ -141,5 +149,26 @@ class SessionRefresher(
             }
         }
         return null
+    }
+
+    private companion object {
+        const val TAG = "SessionRefresher"
+
+        fun cookieValue(cookies: String?, name: String): String? =
+            cookies?.split(';')
+                ?.map { it.trim() }
+                ?.firstOrNull { it.startsWith("$name=") }
+                ?.substringAfter('=')
+                ?.takeIf { it.isNotBlank() }
+
+        fun jwtClientId(token: String?): String? {
+            val payload = token?.split('.')?.takeIf { it.size >= 2 }?.get(1) ?: return null
+            return runCatching {
+                val bytes = Base64.decode(payload, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+                JSONObject(bytes.decodeToString())
+                    .optString("client_id")
+                    .takeIf { it.isNotBlank() && it != "null" }
+            }.getOrNull()
+        }
     }
 }

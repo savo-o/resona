@@ -59,8 +59,8 @@ import com.savoo.scclient.resources.*
 import kotlinx.coroutines.delay
 
 private const val SIGN_IN_URL = "https://soundcloud.com/signin"
-private const val AUTO_LOGIN_TIMEOUT_MS = 18_000L
-private const val FILL_POLL_INTERVAL_MS = 900L
+private const val AUTO_LOGIN_TIMEOUT_MS = 45_000L
+private const val FILL_POLL_INTERVAL_MS = 700L
 private const val LOG_TAG = "ResonaLogin"
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -260,13 +260,18 @@ private fun HiddenAutoLoginWebView(
     onCredentialsRejected: (String) -> Unit,
 ) {
     var succeeded by remember { mutableStateOf(false) }
+    val cancelled = remember { booleanArrayOf(false) }
     val capture = remember {
         WebViewTokenCapture(
             onTokenCaptured = { token ->
-                succeeded = true
-                onTokenReceived(token)
+                if (!cancelled[0] && !succeeded) {
+                    succeeded = true
+                    onTokenReceived(token)
+                }
             },
-            onCookiesCaptured = onCookiesReceived,
+            onCookiesCaptured = { cookies ->
+                if (!cancelled[0] && !succeeded) onCookiesReceived(cookies)
+            },
         )
     }
 
@@ -275,7 +280,6 @@ private fun HiddenAutoLoginWebView(
         if (!succeeded) onFailed()
     }
 
-    val cancelled = remember { booleanArrayOf(false) }
     DisposableEffect(Unit) { onDispose { cancelled[0] = true } }
 
     AndroidView(
@@ -318,9 +322,14 @@ private fun WebView.schedulePolledFill(
 ) {
     val fillJs = buildFillScript(email, password)
     lateinit var tick: () -> Unit
-    tick = {
+    tick = letTick@{
         if (!cancelled[0] && !isDone()) {
+            if (!isSoundCloudWebPage(url?.let { Uri.parse(it) })) {
+                postDelayed({ tick() }, FILL_POLL_INTERVAL_MS)
+                return@letTick
+            }
             evaluateJavascript(fillJs) { rawResult ->
+                if (cancelled[0] || isDone()) return@evaluateJavascript
                 val result = rawResult?.removeSurrounding("\"")?.replace("\\\"", "\"").orEmpty()
                 com.savoo.scclient.debug.DebugLog.log(LOG_TAG, "fill attempt result: $result")
                 when {
@@ -348,76 +357,178 @@ private fun jsString(value: String): String {
 private fun buildFillScript(email: String, password: String): String = """
     (function() {
         try {
+            var state = window.__resonaAutoLogin || (window.__resonaAutoLogin = {
+                emailClickedAt: 0,
+                passwordClickedAt: 0
+            });
+            function isVisible(el) {
+                if (!el || !el.isConnected) return false;
+                var node = el;
+                while (node && node.nodeType === 1) {
+                    if (node.hasAttribute('hidden') ||
+                        node.getAttribute('aria-hidden') === 'true' ||
+                        (node.className && typeof node.className === 'string' &&
+                         /(^|\s)form-element-wrapper--hidden(\s|$)/.test(node.className))) return false;
+                    var s = window.getComputedStyle(node);
+                    if (s) {
+                        if (s.display === 'none' || s.visibility === 'hidden' || s.visibility === 'collapse') return false;
+                        var op = parseFloat(s.opacity || '1');
+                        if (!isNaN(op) && op <= 0) return false;
+                    }
+                    node = node.parentElement;
+                }
+                var r = el.getBoundingClientRect();
+                return r.width > 1 && r.height > 1;
+            }
             function setNativeValue(el, value) {
-                var proto = Object.getPrototypeOf(el);
+                el.focus();
+                var proto = el.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
                 var desc = Object.getOwnPropertyDescriptor(proto, 'value');
                 if (desc && desc.set) { desc.set.call(el, value); } else { el.value = value; }
                 el.dispatchEvent(new Event('input', { bubbles: true }));
                 el.dispatchEvent(new Event('change', { bubbles: true }));
             }
-            function visible(el) {
-                if (!el) return false;
-                var r = el.getBoundingClientRect();
-                return r.width > 0 && r.height > 0;
+            function isEnabled(el) {
+                return !!el && !el.disabled && el.getAttribute('disabled') === null &&
+                    el.getAttribute('aria-disabled') !== 'true' &&
+                    !(el.className && typeof el.className === 'string' &&
+                      /(^|\s)(disabled|is-disabled)(\s|$)/.test(el.className));
+            }
+            function findSubmit(scope, preferredId) {
+                if (preferredId) {
+                    var exact = document.getElementById(preferredId);
+                    if (exact && isVisible(exact)) return isEnabled(exact) ? exact : 'disabled';
+                }
+                var root = scope || document;
+                var selectors = ['button[type="submit"]', 'input[type="submit"]', 'button', '[role="button"]'];
+                for (var s = 0; s < selectors.length; s++) {
+                    var els = root.querySelectorAll(selectors[s]);
+                    for (var i = 0; i < els.length; i++) {
+                        var el = els[i];
+                        if (!isVisible(el)) continue;
+                        var txt = (el.innerText || el.value || el.textContent || '').trim();
+                        if (!/continue|next|sign\s*in|log\s*in|submit/i.test(txt)) continue;
+                        if (/google|facebook|apple|twitter/i.test(txt)) continue;
+                        return isEnabled(el) ? el : 'disabled';
+                    }
+                }
+                return null;
+            }
+            function findEmailInput() {
+                var byId = document.getElementById('sign_in_up_email');
+                if (byId && isVisible(byId)) return byId;
+                var sels = [
+                    'input[autocomplete="username" i]',
+                    'input[type="email" i]',
+                    'input[name="email" i]',
+                    'input[name*="email" i]',
+                    'input[id*="email" i]'
+                ];
+                for (var s = 0; s < sels.length; s++) {
+                    var els = document.querySelectorAll(sels[s]);
+                    for (var i = 0; i < els.length; i++) {
+                        if (els[i].type !== 'hidden' && isVisible(els[i])) return els[i];
+                    }
+                }
+                return null;
+            }
+            function isHiddenPassword(el) {
+                if (el.id === 'hidden_password_field') return true;
+                if (el.closest('.form-element-wrapper--hidden, [hidden], [aria-hidden="true"]')) return true;
+                return false;
+            }
+            function findPasswordInput() {
+                var byId = document.getElementById('enter_password_field');
+                if (byId && isVisible(byId) && !isHiddenPassword(byId)) return byId;
+                var sels = ['input[type="password" i]', 'input[name="password" i]', 'input[autocomplete="current-password" i]'];
+                for (var s = 0; s < sels.length; s++) {
+                    var els = document.querySelectorAll(sels[s]);
+                    for (var i = 0; i < els.length; i++) {
+                        if (isVisible(els[i]) && !isHiddenPassword(els[i])) return els[i];
+                    }
+                }
+                return null;
             }
             function findByText(selector, re) {
                 var els = document.querySelectorAll(selector);
                 for (var i = 0; i < els.length; i++) {
                     var t = (els[i].innerText || els[i].textContent || '').trim();
-                    if (re.test(t) && visible(els[i])) return els[i];
+                    if (re.test(t) && isVisible(els[i]) && isEnabled(els[i])) return els[i];
                 }
                 return null;
             }
-            function clickContinue(scope) {
-                var root = scope || document;
-                var btn = root.querySelector('button[type="submit"]') ||
-                    findByText('button', /continue|next|log ?in|sign ?in/i) ||
-                    findByText('[role="button"]', /continue|next|log ?in|sign ?in/i);
-                if (btn) { btn.click(); return 'clicked_continue'; }
-                if (scope && scope.tagName === 'FORM') {
-                    if (scope.requestSubmit) scope.requestSubmit(); else scope.submit();
-                    return 'submitted_form';
+            function visibleError() {
+                var els = document.querySelectorAll('p.validation-error, .wl-error-text, [role="alert"]');
+                var seen = {};
+                for (var i = 0; i < els.length; i++) {
+                    if (!isVisible(els[i])) continue;
+                    var t = (els[i].innerText || els[i].textContent || '').replace(/\s+/g, ' ').trim();
+                    if (t && t.length < 300 && !seen[t]) { seen[t] = true; return t; }
                 }
                 return null;
             }
 
+            if (location.hostname.indexOf('captcha-delivery.com') !== -1) {
+                return 'challenge_detected:captcha';
+            }
             var challenge = document.querySelector(
                 'iframe[src*="captcha" i], iframe[src*="hcaptcha" i], iframe[title*="captcha" i], ' +
-                '.g-recaptcha, [data-hcaptcha-widget-id], [class*="challenge" i]'
+                'iframe[src*="datadome" i], .g-recaptcha, [data-hcaptcha-widget-id], [class*="challenge" i]'
             );
-            if (challenge && visible(challenge)) return 'challenge_detected:captcha';
+            if (challenge && isVisible(challenge)) return 'challenge_detected:captcha';
 
-            var errorEls = document.querySelectorAll('[role="alert"], [class*="error" i]');
-            for (var i = 0; i < errorEls.length; i++) {
-                var errText = (errorEls[i].innerText || errorEls[i].textContent || '').trim();
-                if (errText && errText.length < 200 && visible(errorEls[i])) {
-                    return 'error_detected:' + errText;
+            var errorText = visibleError();
+            if (errorText) return 'error_detected:' + errorText;
+
+            var passInput = findPasswordInput();
+            if (passInput) {
+                if (passInput.value !== ${jsString(password)}) {
+                    setNativeValue(passInput, ${jsString(password)});
+                    return 'password_step:filled_waiting';
                 }
+                var form = passInput.closest('form') || passInput.parentElement;
+                var passBtn = findSubmit(form, 'enter_password_submit');
+                if (passBtn === 'disabled' || !passBtn) {
+                    if (!state.passwordClickedAt) {
+                        passInput.dispatchEvent(new Event('input', { bubbles: true }));
+                    }
+                    return 'password_step:waiting_submit';
+                }
+                var now = Date.now();
+                if (state.passwordClickedAt && now - state.passwordClickedAt < 3000) {
+                    return 'password_step:waiting_result';
+                }
+                state.passwordClickedAt = now;
+                passBtn.click();
+                return 'password_step:clicked';
             }
 
-            var emailInput = document.querySelector('input[type="email"]') ||
-                document.querySelector('input[autocomplete="username"]') ||
-                document.querySelector('input[name*="email" i]') ||
-                document.querySelector('input[id*="email" i]');
-            var passInput = document.querySelector('input[type="password"]');
-
-            if (passInput && visible(passInput)) {
-                if (emailInput && emailInput.value === '') setNativeValue(emailInput, ${jsString(email)});
-                setNativeValue(passInput, ${jsString(password)});
-                var form = passInput.closest('form') || (emailInput && emailInput.closest('form'));
-                var r = clickContinue(form);
-                return 'password_step:' + (r || 'no_submit_found');
+            var emailInput = findEmailInput();
+            if (emailInput) {
+                if (emailInput.value !== ${jsString(email)}) {
+                    setNativeValue(emailInput, ${jsString(email)});
+                    return 'email_step:filled_waiting';
+                }
+                var form2 = emailInput.closest('form') || emailInput.parentElement;
+                var emailBtn = findSubmit(form2, 'sign_in_up_submit');
+                if (emailBtn === 'disabled' || !emailBtn) {
+                    if (!state.emailClickedAt) {
+                        emailInput.dispatchEvent(new Event('input', { bubbles: true }));
+                    }
+                    return 'email_step:waiting_submit';
+                }
+                var now2 = Date.now();
+                if (state.emailClickedAt && now2 - state.emailClickedAt < 3000) {
+                    return 'email_step:waiting_result';
+                }
+                state.emailClickedAt = now2;
+                emailBtn.click();
+                return 'email_step:clicked';
             }
 
-            if (emailInput && visible(emailInput)) {
-                setNativeValue(emailInput, ${jsString(email)});
-                var form2 = emailInput.closest('form');
-                var r2 = clickContinue(form2);
-                return 'email_step:' + (r2 || 'no_submit_found');
-            }
-
-            var emailEntry = findByText('button', /email/i) || findByText('a', /email/i) ||
-                findByText('[role="button"]', /email/i);
+            var emailEntry = findByText('button', /continue.*email|use email|email/i) ||
+                findByText('a', /continue.*email|use email|email/i) ||
+                findByText('[role="button"]', /continue.*email|use email|email/i);
             if (emailEntry) {
                 emailEntry.click();
                 return 'clicked_email_entry';
@@ -425,7 +536,7 @@ private fun buildFillScript(email: String, password: String): String = """
 
             return 'no_match_yet';
         } catch (e) {
-            return 'error:' + e.message;
+            return 'error:' + (e && e.message ? e.message : 'unknown');
         }
     })()
 """.trimIndent()

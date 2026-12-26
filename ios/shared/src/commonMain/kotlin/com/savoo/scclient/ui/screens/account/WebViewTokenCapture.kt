@@ -31,23 +31,23 @@ class WebViewTokenCapture(
     private val onCookiesCaptured: (String) -> Unit = {},
     private val onPageLoaded: (() -> Unit)? = null,
 ) {
+    private var mobilePageUrl: String? = null
     var currentToken: String? = null
         private set
     var currentCookies: String? = null
+        private set
+    var returnedFromSignIn = false
         private set
 
     fun cookiesFromManager(): String? {
         val manager = CookieManager.getInstance()
         val primary = manager.getCookie("https://soundcloud.com/")
-        val refresh = manager.getCookie("https://m.soundcloud.com/").orEmpty().split(';')
-            .map(String::trim)
-            .firstOrNull { it.startsWith("oauth_refresh_token=") && it.substringAfter('=').isNotBlank() }
-        val hasRefresh = primary.orEmpty().split(';').any { it.trim().startsWith("oauth_refresh_token=") }
-        return if (!hasRefresh && refresh != null) {
-            listOfNotNull(primary?.takeIf { it.isNotBlank() }, refresh).joinToString("; ")
-        } else {
-            primary
-        }
+        val mobile = manager.getCookie("https://m.soundcloud.com/")
+        return mergeAuthCookies(primary, mobile)
+    }
+
+    fun mobilePageToken(): String? = mobilePageUrl?.let { url ->
+        oauthTokenFromCookies(CookieManager.getInstance().getCookie(url))
     }
 
     fun newClient(): WebViewClient = object : WebViewClient() {
@@ -71,10 +71,7 @@ class WebViewTokenCapture(
                 val t = auth.removePrefix("OAuth ")
                 if (t.length > 20) {
                     DebugLog.log(LOG_TAG, "token captured from Authorization header on ${request.url.host}${request.url.path}")
-                    currentToken = t
-                    currentCookies = cookiesFromManager()
-                    onTokenCaptured(t)
-                    currentCookies?.let(onCookiesCaptured)
+                    captureToken(t)
                 }
             }
             return super.shouldInterceptRequest(view, request)
@@ -83,17 +80,75 @@ class WebViewTokenCapture(
         override fun onPageFinished(view: WebView, url: String?) {
             DebugLog.log(LOG_TAG, "page finished: ${url?.substringBefore('?')?.substringBefore('#')}")
             onPageLoaded?.invoke()
-            if (currentToken == null) {
+            val uri = url?.let { Uri.parse(it) }
+            val soundCloudPage = isSoundCloudWebPage(uri)
+            val pageUrl = url?.substringBefore('?')?.substringBefore('#')
+            if (uri?.scheme == "https" && uri.host == "m.soundcloud.com" && pageUrl != null) {
+                mobilePageUrl = pageUrl
+            }
+            if (uri != null && soundCloudPage && (uri.host == "soundcloud.com" || uri.host == "m.soundcloud.com") &&
+                uri.path == "/signin/post-signin-redirect"
+            ) {
+                returnedFromSignIn = true
+            }
+            val canCapture = returnedFromSignIn || (soundCloudPage && uri != null && !isAuthFlowPage(uri))
+            if (soundCloudPage && currentToken == null && canCapture) {
+                val cookieToken = mobilePageToken() ?: pageUrl?.let {
+                    oauthTokenFromCookies(CookieManager.getInstance().getCookie(it))
+                } ?: oauthTokenFromCookies(cookiesFromManager())
+                if (cookieToken != null && captureToken(cookieToken)) {
+                    DebugLog.log(LOG_TAG, "token captured from SoundCloud session cookie")
+                    return
+                }
                 extractHydrationToken(view) { t ->
                     DebugLog.log(LOG_TAG, "hydration extraction result: ${if (t != null) "found token" else "none"}")
-                    if (t != null && currentToken == null) {
-                        currentToken = t
-                        onTokenCaptured(t)
-                    }
+                    if (t != null && currentToken == null) captureToken(t)
                 }
             }
         }
     }
+
+    private fun captureToken(token: String): Boolean {
+        if (currentToken != null) return false
+        currentToken = token
+        currentCookies = withCookieValue(cookiesFromManager(), "oauth_token", token)
+        currentCookies?.let(onCookiesCaptured)
+        onTokenCaptured(token)
+        return true
+    }
+}
+
+internal fun isSoundCloudWebPage(url: Uri?): Boolean =
+    url?.scheme == "https" && url.host?.let { it == "soundcloud.com" || it.endsWith(".soundcloud.com") } == true
+
+private fun isAuthFlowPage(url: Uri): Boolean {
+    val host = url.host.orEmpty().lowercase()
+    if (host == "secure.soundcloud.com" || host.startsWith("api-auth.")) return true
+    val path = url.path.orEmpty()
+    return host.endsWith("soundcloud.com") &&
+        path.startsWith("/signin") &&
+        path != "/signin/post-signin-redirect"
+}
+
+private fun mergeAuthCookies(primary: String?, mobile: String?): String? {
+    val kept = primary.orEmpty().split(';').map { it.trim() }.filter { it.isNotEmpty() }.toMutableList()
+    val names = kept.map { it.substringBefore('=') }.toMutableSet()
+    mobile.orEmpty().split(';').map { it.trim() }.forEach { pair ->
+        val name = pair.substringBefore('=')
+        if (pair.isNotEmpty() && name in setOf("oauth_token", "oauth_refresh_token") &&
+            pair.substringAfter('=', "").isNotBlank() && names.add(name)
+        ) {
+            kept += pair
+        }
+    }
+    return kept.joinToString("; ").ifEmpty { null }
+}
+
+private fun withCookieValue(cookies: String?, name: String, value: String): String {
+    val kept = cookies.orEmpty().split(';')
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && it.substringBefore('=') != name }
+    return (kept + "$name=$value").joinToString("; ")
 }
 
 private fun extractHydrationToken(view: WebView, onResult: (String?) -> Unit) {

@@ -1,6 +1,7 @@
 package com.savoo.scclient.ui.components
 
 import android.annotation.SuppressLint
+import android.view.ViewGroup
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -160,6 +161,12 @@ fun DataDomeChallengeSheet(
                     .clip(RoundedCornerShape(24.dp)),
                 factory = { context ->
                     WebView(context).apply {
+                        // Keep the WebView MATCH_PARENT so CSS `vh` units resolve to the real
+                        // viewport instead of 0 (breaks captcha iframe sizing).
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
                         settings.userAgentString = BROWSER_USER_AGENT

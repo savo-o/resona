@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -31,8 +32,44 @@ private fun isAllowedAuthHost(host: String): Boolean =
 internal fun isSoundCloudWebPage(url: Uri?): Boolean =
     url?.scheme == "https" && url.host?.let { it == "soundcloud.com" || it.endsWith(".soundcloud.com") } == true
 
+private fun isAuthFlowPage(url: Uri): Boolean {
+    val host = url.host.orEmpty().lowercase()
+    if (host == "secure.soundcloud.com" || host.startsWith("api-auth.")) return true
+    val path = url.path.orEmpty()
+    return host.endsWith("soundcloud.com") &&
+        path.startsWith("/signin") &&
+        path != "/signin/post-signin-redirect"
+}
+
+private fun mergeAuthCookies(primary: String?, mobile: String?): String? {
+    val kept = primary.orEmpty().split(';').map { it.trim() }.filter { it.isNotEmpty() }.toMutableList()
+    val names = kept.map { it.substringBefore('=') }.toMutableSet()
+    mobile.orEmpty().split(';').map { it.trim() }.forEach { pair ->
+        val name = pair.substringBefore('=')
+        if (pair.isNotEmpty() && name in setOf("oauth_token", "oauth_refresh_token") &&
+            pair.substringAfter('=', "").isNotBlank() && names.add(name)
+        ) {
+            kept += pair
+        }
+    }
+    return kept.joinToString("; ").ifEmpty { null }
+}
+
+private fun withCookieValue(cookies: String?, name: String, value: String): String {
+    val kept = cookies.orEmpty().split(';')
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && it.substringBefore('=') != name }
+    return (kept + "$name=$value").joinToString("; ")
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 internal fun WebView.configureSoundCloudLogin() {
+    // Compose's AndroidView defaults the child to WRAP_CONTENT, which makes Chromium's CSS
+    // viewport height 0 (so `100vh` collapses the DataDome captcha overlay to zero height).
+    layoutParams = ViewGroup.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.MATCH_PARENT,
+    )
     settings.javaScriptEnabled = true
     settings.domStorageEnabled = true
     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
@@ -64,15 +101,8 @@ class WebViewTokenCapture(
     fun cookiesFromManager(): String? {
         val manager = CookieManager.getInstance()
         val primary = manager.getCookie("https://soundcloud.com/")
-        val refresh = manager.getCookie("https://m.soundcloud.com/").orEmpty().split(';')
-            .map(String::trim)
-            .firstOrNull { it.startsWith("oauth_refresh_token=") && it.substringAfter('=').isNotBlank() }
-        val hasRefresh = primary.orEmpty().split(';').any { it.trim().startsWith("oauth_refresh_token=") }
-        return if (!hasRefresh && refresh != null) {
-            listOfNotNull(primary?.takeIf { it.isNotBlank() }, refresh).joinToString("; ")
-        } else {
-            primary
-        }
+        val mobile = manager.getCookie("https://m.soundcloud.com/")
+        return mergeAuthCookies(primary, mobile)
     }
 
     fun mobilePageToken(): String? = mobilePageUrl?.let { url ->
@@ -131,15 +161,25 @@ class WebViewTokenCapture(
         override fun onPageFinished(view: WebView, url: String?) {
             DebugLog.log(LOG_TAG, "page finished: ${url?.substringBefore('?')?.substringBefore('#')}")
             val uri = url?.let(Uri::parse)
-            if (uri?.scheme == "https" && uri.host == "m.soundcloud.com") {
-                mobilePageUrl = uri.buildUpon().clearQuery().fragment(null).build().toString()
+            val soundCloudPage = isSoundCloudWebPage(uri)
+            val pageUrl = uri?.buildUpon()?.clearQuery()?.fragment(null)?.build()?.toString()
+            if (uri?.scheme == "https" && uri.host == "m.soundcloud.com" && pageUrl != null) {
+                mobilePageUrl = pageUrl
             }
-            if ((uri?.host == "soundcloud.com" || uri?.host == "m.soundcloud.com") &&
-                uri.scheme == "https" && uri.path == "/signin/post-signin-redirect"
+            if (soundCloudPage && uri?.host.let { it == "soundcloud.com" || it == "m.soundcloud.com" } &&
+                uri?.path == "/signin/post-signin-redirect"
             ) {
                 returnedFromSignIn = true
             }
-            if (isSoundCloudWebPage(uri) && currentToken == null) {
+            val canCapture = returnedFromSignIn || (soundCloudPage && uri != null && !isAuthFlowPage(uri))
+            if (soundCloudPage && currentToken == null && canCapture) {
+                val cookieToken = mobilePageToken() ?: pageUrl?.let {
+                    oauthTokenFromCookies(CookieManager.getInstance().getCookie(it))
+                } ?: oauthTokenFromCookies(cookiesFromManager())
+                if (cookieToken != null && captureToken(cookieToken)) {
+                    DebugLog.log(LOG_TAG, "token captured from SoundCloud session cookie")
+                    return
+                }
                 extractHydrationToken(view) { t ->
                     DebugLog.log(LOG_TAG, "hydration extraction result: ${if (t != null) "found token" else "none"}")
                     if (t != null) captureToken(t)
@@ -151,7 +191,7 @@ class WebViewTokenCapture(
     private fun captureToken(token: String): Boolean {
         if (currentToken != null) return false
         currentToken = token
-        currentCookies = cookiesFromManager()
+        currentCookies = withCookieValue(cookiesFromManager(), "oauth_token", token)
         currentCookies?.let(onCookiesCaptured)
         onTokenCaptured(token)
         return true

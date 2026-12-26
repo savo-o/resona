@@ -110,7 +110,7 @@ fun OAuthWebViewScreen(
         ExtendedFloatingActionButton(
             onClick = {
                 val cookies = capture.cookiesFromManager() ?: capture.currentCookies
-                val token = capture.currentToken ?: oauthTokenFromCookies(cookies)
+                val token = capture.mobilePageToken() ?: oauthTokenFromCookies(cookies) ?: capture.currentToken
                 if (token != null) {
                     cookies?.takeIf { it.isNotEmpty() }?.let(onCookiesReceived)
                     onTokenReceived(token)
@@ -132,7 +132,7 @@ fun OAuthWebViewScreen(
     }
 }
 
-private fun oauthTokenFromCookies(cookies: String?): String? =
+internal fun oauthTokenFromCookies(cookies: String?): String? =
     cookies?.split(";")
         ?.map { it.trim() }
         ?.firstOrNull { it.startsWith("oauth_token=") }

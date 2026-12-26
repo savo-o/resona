@@ -4,6 +4,7 @@ import com.savoo.scclient.ui.navigation.aboveDock
 import com.savoo.scclient.ui.navigation.dockInset
 import com.savoo.scclient.compat.*
 import com.savoo.scclient.ui.components.CopyableId
+import com.savoo.scclient.ui.components.AvatarViewerDialog
 import com.savoo.scclient.ui.components.badgeIcon
 import com.savoo.scclient.ui.components.badgeTint
 import com.savoo.scclient.ui.components.badgeTitle
@@ -193,12 +194,11 @@ class AccountViewModel(
     }
 
     fun onWebToken(value: String) {
-        viewModelScope.launch { tokenStore.saveWebToken(value) }
+        val cookies = tokenStore.webCookies
+        viewModelScope.launch { tokenStore.saveWebSession(value, cookies) }
     }
 
-    fun onCookies(cookies: String) {
-        viewModelScope.launch { tokenStore.saveCookies(cookies) }
-    }
+    fun onCookies(cookies: String) = tokenStore.saveCookies(cookies)
 
     fun logout() = authRepository.logout()
 
@@ -325,6 +325,11 @@ private fun LoggedInContent(
     val context = LocalContext.current
     var selectedBadge by remember { mutableStateOf<String?>(null) }
     var confirmPush by remember { mutableStateOf(false) }
+    var showAvatar by remember { mutableStateOf(false) }
+    val avatar = user?.avatarUrl?.replace("-large", "-t500x500")
+    if (avatar != null && showAvatar) {
+        AvatarViewerDialog(avatarUrl = avatar, onDismiss = { showAvatar = false })
+    }
 
     if (confirmPush) {
         AlertDialog(
@@ -374,10 +379,10 @@ private fun LoggedInContent(
             modifier = Modifier
                 .size(136.dp)
                 .clip(MaterialShapes.Cookie12Sided.toShape())
-                .background(MaterialTheme.colorScheme.primaryContainer),
+                .background(MaterialTheme.colorScheme.primaryContainer)
+                .clickable(enabled = avatar != null) { showAvatar = true },
             contentAlignment = Alignment.Center,
         ) {
-            val avatar = user?.avatarUrl?.replace("-large", "-t500x500")
             if (avatar != null) {
                 AsyncImage(
                     model = avatar,

@@ -1,7 +1,7 @@
 package com.savoo.scclient.auth
 
 object OAuthConfig {
-    const val REDIRECT_URI = "scclient://oauth/callback"
+    const val REDIRECT_URI = "resona://oauth/callback"
     const val AUTHORIZE_URL = "https://secure.soundcloud.com/authorize"
     const val TOKEN_URL = "https://secure.soundcloud.com/oauth/token"
 

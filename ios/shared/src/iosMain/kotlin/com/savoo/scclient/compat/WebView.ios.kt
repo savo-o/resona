@@ -95,6 +95,9 @@ actual class WebView actual constructor(context: Context) {
             created?.alpha = value.toDouble()
         }
 
+    actual val url: String?
+        get() = created?.URL?.absoluteString
+
     private val inheritedConfiguration: WKWebViewConfiguration? = PendingWindowConfiguration.value.also {
         PendingWindowConfiguration.value = null
     }
@@ -219,8 +222,9 @@ actual class WebView actual constructor(context: Context) {
 
         @ObjCSignatureOverride
         override fun webView(webView: WKWebView, didFinishNavigation: WKNavigation?) {
-            CookieManager.getInstance().refresh()
-            webViewClient.onPageFinished(this@WebView, webView.URL?.absoluteString)
+            CookieManager.getInstance().refresh {
+                webViewClient.onPageFinished(this@WebView, webView.URL?.absoluteString)
+            }
         }
 
         override fun webView(
@@ -254,11 +258,12 @@ actual class WebView actual constructor(context: Context) {
             val body = didReceiveScriptMessage.body as? Map<*, *> ?: return
             val url = body["url"]?.toString().orEmpty()
             val auth = body["auth"]?.toString() ?: return
-            CookieManager.getInstance().refresh()
-            webViewClient.shouldInterceptRequest(
-                this@WebView,
-                WebResourceRequest(Uri.parse(url), isForMainFrame = false, requestHeaders = mapOf("Authorization" to auth)),
-            )
+            CookieManager.getInstance().refresh {
+                webViewClient.shouldInterceptRequest(
+                    this@WebView,
+                    WebResourceRequest(Uri.parse(url), isForMainFrame = false, requestHeaders = mapOf("Authorization" to auth)),
+                )
+            }
         }
     }
 }
@@ -276,10 +281,11 @@ actual class CookieManager private constructor() {
         refresh()
     }
 
-    internal fun refresh() {
+    actual fun refresh(callback: (() -> Unit)?) {
         store.getAllCookies { cookies ->
             cache.clear()
             cookies?.forEach { c -> (c as? NSHTTPCookie)?.let { cache[key(it)] = it } }
+            callback?.invoke()
         }
     }
 

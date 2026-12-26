@@ -2,6 +2,7 @@ package com.savoo.scclient.data.remote
 
 import android.app.Application
 import android.content.Context
+import android.util.Base64
 import androidx.test.core.app.ApplicationProvider
 import com.savoo.scclient.auth.SessionRefresher
 import com.savoo.scclient.auth.TokenStore
@@ -128,6 +129,60 @@ class AuthInterceptorTest {
         assertTrue(tokens.webCookies!!.contains("oauth_token=fresh-web"))
         assertTrue(tokens.webCookies!!.contains("oauth_refresh_token=rotated-web"))
         assertEquals(1, refreshRequests.size)
+    }
+
+    @Test fun refreshesOAuthTokenUsingClientIdFromJwt() {
+        val tokenClientId = "m".repeat(32)
+        val payload = Base64.encodeToString(
+            """{"client_id":"$tokenClientId"}""".toByteArray(),
+            Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING,
+        )
+        val jwt = "header.$payload.signature"
+        tokens.save(TokenResponse(jwt, "refresh", 3600, null))
+        val refresh = fakeClient {
+            refreshRequests.add(it)
+            val body = okio.Buffer()
+            it.body!!.writeTo(body)
+            val form = body.readUtf8()
+            assertTrue(form.contains("grant_type=refresh_token"))
+            assertTrue(form.contains("client_id=$tokenClientId"))
+            assertTrue(form.contains("refresh_token=refresh"))
+            response(it, 200, """{"access_token":"fresh","refresh_token":"rotated","expires_in":3600}""")
+        }
+        val client = authenticatedClient(refresh) { response(it, if (it.header("Authorization") == "OAuth fresh") 200 else 401) }
+        client.newCall(Request.Builder().url("https://api-v2.soundcloud.com/me").build()).execute().use { assertEquals(200, it.code) }
+        assertEquals("fresh", tokens.accessToken)
+        assertEquals("rotated", tokens.refreshToken)
+        assertEquals(1, refreshRequests.size)
+    }
+
+    @Test fun fallsBackToWebSessionOnInvalidClientError() {
+        assertFallsBackToWebSession("""{"error":"invalid_client"}""")
+    }
+
+    @Test fun fallsBackToWebSessionOnMalformedRefreshError() {
+        assertFallsBackToWebSession("<html>bad gateway</html>")
+    }
+
+    private fun assertFallsBackToWebSession(errorBody: String) {
+        tokens.save(TokenResponse("expired", "browser-refresh", 3600, null))
+        tokens.saveCookies("oauth_token=expired; oauth_refresh_token=browser-refresh; session=valid")
+        val refresh = fakeClient { request ->
+            refreshRequests.add(request)
+            when {
+                request.url.host == "soundcloud.com" ->
+                    response(request, 200, """<script>window.__sc_hydration = [{"data":{"session":{"oauth_token":"fresh-web"}}}];</script>""")
+                request.url.host == "api-v2.soundcloud.com" && request.header("Authorization") == "OAuth fresh-web" ->
+                    response(request, 200, """{"id":123}""")
+                else -> response(request, 400, errorBody)
+            }
+        }
+        val client = authenticatedClient(refresh) { response(it, if (it.header("Authorization") == "OAuth fresh-web") 200 else 401) }
+        client.newCall(Request.Builder().url("https://api-v2.soundcloud.com/me").build()).execute().use { assertEquals(200, it.code) }
+        assertEquals("fresh-web", tokens.accessToken)
+        assertTrue(tokens.webCookies!!.contains("oauth_token=fresh-web"))
+        assertTrue(tokens.webCookies!!.contains("session=valid"))
+        assertEquals(3, refreshRequests.size)
     }
 
     @Test fun recoversWebTokenFromAuthenticatedHomepage() {

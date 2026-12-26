@@ -267,7 +267,16 @@ class WebViewApiBridge @Inject constructor(
         callMutex.withLock {
             val lockedAt = android.os.SystemClock.elapsedRealtime()
             val wv = webView ?: return@withLock BridgeResponse(0, null)
-            val generation = withTimeoutOrNull(8000) { awaitPage(wv) }
+            var generation = awaitPage(wv, 6000)
+            if (generation == null) {
+                // A heavy SoundCloud page can stay in `loading` forever (or land on an error
+                // document after a bad network transition). Reload once so the next poll gets a
+                // fresh JS context instead of failing every write for the rest of the process.
+                val host = wv.url?.let { Uri.parse(it).host }
+                DebugLog.log(TAG, "$method ${url.substringAfter("soundcloud.com")}: bridge page not ready (host=$host), reloading")
+                reloadBridgePage(wv)
+                generation = awaitPage(wv, 12000)
+            }
             if (generation == null) {
                 val host = wv.url?.let { Uri.parse(it).host }
                 DebugLog.log(TAG, "$method ${url.substringAfter("soundcloud.com")}: bridge page unavailable, host=$host")
@@ -367,17 +376,29 @@ class WebViewApiBridge @Inject constructor(
         }
     }
 
+    private suspend fun reloadBridgePage(wv: WebView) {
+        if (webView !== wv) return
+        pageGeneration++
+        cachedAppVersion = null
+        withContext(Dispatchers.Main) {
+            syncCookiesToWebView()
+            wv.loadUrl(BRIDGE_PAGE_URL)
+        }
+    }
+
     // A usable document can be interactive before onPageFinished, and redirects can
     // leave the completion callback with a URL different from the committed document.
-    private suspend fun awaitPage(wv: WebView): Int? {
+    // Only the committed origin matters here: waiting for readyState to leave `loading`
+    // can hang forever if one of the page's subresources never finishes.
+    private suspend fun awaitPage(wv: WebView, timeoutMs: Long): Int? = withTimeoutOrNull(timeoutMs) {
         while (webView === wv) {
             val generation = pageGeneration
             if (evalOnMain(wv, PAGE_READY_JS) == "true" && webView === wv && pageGeneration == generation) {
-                return generation
+                return@withTimeoutOrNull generation
             }
             delay(250)
         }
-        return null
+        null
     }
 
     private suspend fun appVersion(wv: WebView, generation: Int): String? {
@@ -398,8 +419,7 @@ class WebViewApiBridge @Inject constructor(
     private companion object {
         const val BRIDGE_PAGE_URL = "https://soundcloud.com/discover"
         const val PAGE_READY_JS =
-            "(location.origin === 'https://soundcloud.com' || location.origin === 'https://m.soundcloud.com') " +
-                "&& (document.readyState === 'interactive' || document.readyState === 'complete')"
+            "(location.origin === 'https://soundcloud.com' || location.origin === 'https://m.soundcloud.com')"
     }
 }
 
