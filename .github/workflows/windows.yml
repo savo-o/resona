@@ -1,0 +1,60 @@
+name: Windows build
+
+on:
+  push:
+    branches: [windows-port]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Build portable app
+        working-directory: ios
+        shell: bash
+        run: ./gradlew :shared:createDistributable --no-daemon --no-configuration-cache
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Resona-windows
+          path: ios/shared/build/compose/binaries/main/app
+          if-no-files-found: error
+
+      - name: Smoke test (start the app and watch it for 40 seconds)
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path ios/shared/build/compose/binaries/main/app/Resona/Resona.exe).Path
+          $p = Start-Process $exe -PassThru
+          Start-Sleep -Seconds 40
+          $log = "$env:APPDATA\Resona\crash.log"
+          if (Test-Path $log) { Get-Content $log -TotalCount 80; $crashed = $true }
+          if ($p.HasExited) { Write-Host "app exited with code $($p.ExitCode)"; exit 1 }
+          Write-Host "app is still running"
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$env:GITHUB_WORKSPACE\screen.png")
+          Stop-Process -Id $p.Id
+          if ($crashed) { exit 1 }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshot
+          path: screen.png

@@ -16,11 +16,27 @@ kotlin {
         }
     }
 
+    jvm("desktop")
+
     sourceSets {
+        val desktopMain by getting {
+            dependencies {
+                implementation(compose.desktop.currentOs)
+                implementation(libs.ktor.client.okhttp)
+                implementation(libs.kotlinx.coroutines.swing)
+                // Only the FFmpeg part of JavaCV is used; its other native presets are left out.
+                implementation(libs.javacv.get().toString()) { isTransitive = false }
+                implementation(libs.javacpp)
+                implementation(libs.ffmpeg)
+                runtimeOnly("${libs.javacpp.get()}:windows-x86_64")
+                runtimeOnly("${libs.ffmpeg.get()}:windows-x86_64")
+            }
+        }
         commonMain.dependencies {
             implementation(compose.runtime)
             implementation(compose.foundation)
             implementation(compose.ui)
+            implementation(libs.compose.backhandler)
             implementation(libs.material3)
             implementation(compose.materialIconsExtended)
             implementation(compose.components.resources)
@@ -78,11 +94,22 @@ kotlin {
 }
 
 dependencies {
-    listOf("kspIosX64", "kspIosArm64", "kspIosSimulatorArm64").forEach { add(it, libs.room.compiler) }
+    listOf("kspIosX64", "kspIosArm64", "kspIosSimulatorArm64", "kspDesktop").forEach { add(it, libs.room.compiler) }
 }
 
 room {
     schemaDirectory("$projectDir/schemas")
+}
+
+compose.desktop {
+    application {
+        mainClass = "com.savoo.scclient.MainKt"
+        nativeDistributions {
+            packageName = "Resona"
+            packageVersion = "2.1.0"
+            includeAllModules = true
+        }
+    }
 }
 
 compose.resources {
