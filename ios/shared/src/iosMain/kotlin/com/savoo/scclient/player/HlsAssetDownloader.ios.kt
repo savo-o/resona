@@ -21,7 +21,6 @@ import platform.AVFoundation.AVAssetDownloadURLSession
 import platform.AVFoundation.AVURLAsset
 import platform.CoreMedia.CMTimeGetSeconds
 import platform.CoreMedia.CMTimeRange
-import platform.Foundation.NSHTTPURLResponse
 import platform.Foundation.NSError
 import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSURL
@@ -111,11 +110,12 @@ private class AssetDownloadDelegate(
         }
         if (didCompleteWithError != null || file == null || !file.exists()) {
             file?.deleteRecursively()
-            val failure = if ((task.response as? NSHTTPURLResponse)?.statusCode == 429L) {
-                RateLimitedException("Download rate limited: 429")
-            } else {
-                IOException(didCompleteWithError?.localizedDescription ?: "HLS download is incomplete")
-            }
+            // AVAssetDownloadTask does not expose NSURLRequest/NSURLResponse properties.
+            // Accessing task.response here can throw NSGenericException and terminate the app.
+            // Keep the native download error; HTTP status codes aren't available on this task type.
+            val failure = IOException(
+                didCompleteWithError?.localizedDescription ?: "HLS download is incomplete",
+            )
             continuation.resumeWithException(failure)
         } else {
             onProgress?.invoke(1f)
